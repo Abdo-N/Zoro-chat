@@ -81,3 +81,25 @@ These rules give us no message loss, no duplication, and instant sync after reco
 | `sync:request` | client to server | `{after_seq}` + ack callback | Catch-up. Ack returns `{messages:[...]}`. The client sends it on every `connect` event, including the first. |
 | `group:created` | server to client | `{group}` | Sent to each member's `user:<id>` room; their sockets also join `group:<id>` immediately. |
 | `error:notice` | server to client | `{code, message}` | Non-fatal problems (e.g. a malformed payload). Never crashes the connection. |
+
+## Belal: Data layer and REST protocol
+
+### SQLite data layer
+
+- `server/src/db/schema.sql` defines users, groups, group memberships, and messages. Message `seq` is the server-assigned global order; `uuid` is unique for retry deduplication; a CHECK constraint requires exactly one direct or group destination.
+- `server/src/db/index.js` enables WAL and foreign-key enforcement before applying the schema. `DB_PATH` can select a database file; the default is `server/data/messaging.db`.
+- `usersRepo` returns public user fields for lookups and listings; only `findByUsername` includes `password_hash` for authentication.
+- `messagesRepo.insertIfNew()` inserts once per UUID and returns the stored row with the sender name. `getAfterForUser()` applies the sender/recipient/group-membership visibility rule in ascending `seq` order. `getHistory()` returns the newest page first and indicates whether older rows remain.
+- Message, recipient, group, and sender indexes support sync and history lookups. `EXPLAIN QUERY PLAN` confirmed direct history uses `idx_msg_sender` and group history uses `idx_msg_group`.
+
+### REST endpoints
+
+- `POST /api/messages` accepts the message UUID, one target, body, and client `sent_at`. The authenticated user ID is supplied by the server-side auth middleware, never by the request body. It returns `201` for a new message and `200` for a retry with an existing UUID.
+- `GET /api/messages?after=N&limit=100` returns only messages visible to the authenticated user, in ascending sequence order, for polling and reconnect catch-up.
+- `GET /api/history?with=<userId>&before=<seq>&limit=50` and `GET /api/history?group=<id>&before=<seq>&limit=50` return a newest-first page and `hasMore`; omit `before` to fetch the latest page. Group history requires membership.
+- `client/src/api/restTransport.js` implements the shared transport methods using bearer-authenticated requests, periodic polling, and retries of the outbox using the original UUID.
+
+### Protocol and overhead comparison
+
+- Socket.IO pushes messages as they arrive; REST polling discovers them on the next poll. Poll interval therefore trades REST request overhead against receive delay. Both paths use the same message shape, UUID deduplication, and server sequence ordering.
+- The REST-overhead measurements (bytes per message and idle bytes per minute) must be collected on the team’s hotspot setup and reported with the performance results; no measurements are claimed here.

@@ -1,0 +1,60 @@
+@baseUrl = http://localhost:3000
+@token = replace-with-a-valid-jwt
+@recipientId = 2
+@groupId = 1
+@messageUuid = 5f0c2a9e-7b41-4d3a-9c18-2e6a1b0f44e1
+
+### Send a direct message (201 on first send)
+POST {{baseUrl}}/api/messages
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "uuid": "{{messageUuid}}",
+  "recipient_id": {{recipientId}},
+  "group_id": null,
+  "body": "Hello over REST",
+  "sent_at": "2026-11-24T20:00:00.000Z"
+}
+
+### Retry the same UUID (200 and the original message)
+POST {{baseUrl}}/api/messages
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "uuid": "{{messageUuid}}",
+  "recipient_id": {{recipientId}},
+  "group_id": null,
+  "body": "Hello over REST",
+  "sent_at": "2026-11-24T20:00:00.000Z"
+}
+
+### Send a group message
+POST {{baseUrl}}/api/messages
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "uuid": "f8c13a17-64a8-457d-b238-b7cdf2a1b055",
+  "recipient_id": null,
+  "group_id": {{groupId}},
+  "body": "Hello, group",
+  "sent_at": "2026-11-24T20:00:00.000Z"
+}
+
+### Catch up after sequence 0
+GET {{baseUrl}}/api/messages?after=0&limit=100
+Authorization: Bearer {{token}}
+
+### Read the latest direct-message history page
+GET {{baseUrl}}/api/history?with={{recipientId}}&limit=50
+Authorization: Bearer {{token}}
+
+### Read older direct messages before a sequence
+GET {{baseUrl}}/api/history?with={{recipientId}}&before=100&limit=50
+Authorization: Bearer {{token}}
+
+### Read group history
+GET {{baseUrl}}/api/history?group={{groupId}}&limit=50
+Authorization: Bearer {{token}}
