@@ -4,4 +4,5 @@ node_modules/
 *.db-wal
 *.db-shm
 client/dist/
+AGENTS.md
 .DS_Store
