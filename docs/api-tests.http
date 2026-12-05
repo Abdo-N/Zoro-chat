@@ -3,6 +3,78 @@
 @recipientId = 2
 @groupId = 1
 @messageUuid = 5f0c2a9e-7b41-4d3a-9c18-2e6a1b0f44e1
+@username = sameh_api_test
+@password = replace-with-a-test-password
+
+### Register a user (201; use a fresh username)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "{{password}}"
+}
+
+### Register the same username again (409)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "{{password}}"
+}
+
+### Reject an invalid username (400)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "bad-name",
+  "password": "{{password}}"
+}
+
+### Reject a short password (400)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "valid_user",
+  "password": "short"
+}
+
+### Login successfully (200; copy the returned token to @token)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "{{password}}"
+}
+
+### Reject an unknown user (401; same response as a wrong password)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "unknown_api_user",
+  "password": "{{password}}"
+}
+
+### Reject a wrong password (401; same response as an unknown user)
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "{{username}}",
+  "password": "incorrect-password"
+}
+
+### Reject an unauthenticated user-list request (401)
+GET {{baseUrl}}/api/users
+
+### List users excluding the authenticated user (200)
+GET {{baseUrl}}/api/users
+Authorization: Bearer {{token}}
 
 ### Send a direct message (201 on first send)
 POST {{baseUrl}}/api/messages
