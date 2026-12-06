@@ -3,6 +3,7 @@
 import { createSocketTransport } from '../api/socketTransport.js';
 
 const transport = createSocketTransport({
+  baseUrl: 'http://localhost:3000',
   outbox: { all: outboxAll, remove: outboxRemove },
 });
 
