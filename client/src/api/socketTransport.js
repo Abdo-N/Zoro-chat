@@ -1,7 +1,7 @@
 // socketTransport.js: Socket.IO transport implementing the same interface as restTransport.
 // connect, disconnect, send, sync, onMessage, onStatus, onError.
 // ChatScreen must not know which transport is active.
-import { io as defaultIo } from 'socket.io-client';
+import { io } from 'socket.io-client';
 
 // Transport dependency checks, mirroring restTransport.
 function requireTransportDependencies({ outbox }) {
@@ -13,7 +13,6 @@ function requireTransportDependencies({ outbox }) {
 export function createSocketTransport({
   baseUrl = '',
   outbox,
-  io: ioImpl = defaultIo,
 } = {}) {
   requireTransportDependencies({ outbox });
 
@@ -60,7 +59,7 @@ export function createSocketTransport({
       ? `${window.location.protocol}//${window.location.hostname}:3000`
       : baseUrl || 'http://localhost:3000';
 
-    socket = ioImpl(socketUrl, {
+    socket = io(socketUrl, {
       auth: { token },
       transports: ['websocket', 'polling'],
     });

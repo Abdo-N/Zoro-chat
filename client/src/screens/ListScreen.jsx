@@ -4,49 +4,29 @@ import { getState, subscribe, selectConversation } from '../state/store.jsx';
 
 export default function ListScreen() {
   const [state, setLocalState] = useState(getState());
-  const [users, setUsers] = useState([]);
-  const [groups, setGroups] = useState([]);
-  const [error, setError] = useState(null);
 
-  async function fetchUsers() {
-    try {
-      const response = await fetch('/api/auth/users');
-      const payload = await response.json();
-      setUsers(payload?.users || []);
-    } catch (err) {
-      setError(err.message || 'Failed to load users');
-    }
-  }
-
-  async function fetchGroups() {
-    try {
-      const response = await fetch('/api/groups');
-      const payload = await response.json();
-      setGroups(payload?.groups || []);
-    } catch (err) {
-      setError(err.message || 'Failed to load groups');
-    }
-  }
+  const allUsers = [
+    { id: 2, username: 'Bob' },
+    { id: 3, username: 'Carol' },
+  ];
+  // Exclude the logged-in user from the direct-message list.
+  const users = state.user ? allUsers.filter((u) => u.id !== state.user.id) : allUsers;
+  const groups = [
+    { id: 1, name: 'Team' },
+  ];
 
   useEffect(() => {
     const unsubscribe = subscribe(setLocalState);
-    if (state.user) {
-      fetchUsers();
-      fetchGroups();
-    }
     return unsubscribe;
-  }, [state.user]);
-
-  const directUsers = users.filter((u) => u.id !== (state.user?.id ?? null));
+  }, []);
 
   return (
     <div className="list-screen">
       <h2>Conversations</h2>
-      {error && <div className="error">{error}</div>}
       <section>
         <h3>Direct messages</h3>
         <ul>
-          {directUsers.map((user) => (
+          {users.map((user) => (
             <li key={user.id}>
               <button
                 className="button"
@@ -56,7 +36,6 @@ export default function ListScreen() {
               </button>
             </li>
           ))}
-          {directUsers.length === 0 && !error && state.user && <p>No direct messages yet.</p>}
         </ul>
       </section>
       <section>
@@ -72,7 +51,6 @@ export default function ListScreen() {
               </button>
             </li>
           ))}
-          {groups.length === 0 && !error && state.user && <p>No groups yet.</p>}
         </ul>
       </section>
     </div>
