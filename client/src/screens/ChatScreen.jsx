@@ -24,8 +24,8 @@ export default function ChatScreen() {
 
     const message = {
       uuid: crypto.randomUUID(),
-      recipient_id: 2,
-      group_id: null,
+      recipient_id: state.selectedConversation?.type === 'user' ? state.selectedConversation.id : null,
+      group_id: state.selectedConversation?.type === 'group' ? state.selectedConversation.id : null,
       body: input.trim(),
       sent_at: new Date().toISOString(),
     };

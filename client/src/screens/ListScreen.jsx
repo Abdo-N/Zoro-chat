@@ -5,10 +5,12 @@ import { getState, subscribe, selectConversation } from '../state/store.jsx';
 export default function ListScreen() {
   const [state, setLocalState] = useState(getState());
 
-  const users = [
+  const allUsers = [
     { id: 2, username: 'Bob' },
     { id: 3, username: 'Carol' },
   ];
+  // Exclude the logged-in user from the direct-message list.
+  const users = state.user ? allUsers.filter((u) => u.id !== state.user.id) : allUsers;
   const groups = [
     { id: 1, name: 'Team' },
   ];

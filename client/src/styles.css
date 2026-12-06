@@ -79,7 +79,12 @@
 
 .send-form input {
   flex: 1;
-  padding: 0.5rem;
+  padding: 0.75rem;
+  font-size: 1rem;
+  min-height: 2.5rem;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 0.25rem;
 }
 
 .error {
