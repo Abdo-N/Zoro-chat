@@ -53,7 +53,13 @@ export function createSocketTransport({
     token = nextToken;
     active = true;
 
-    socket = io(baseUrl || (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'), {
+    // Connect to the Socket.IO server on the same host as this page, port 3000.
+    // This works both on localhost and from other devices on the same network.
+    const socketUrl = typeof window !== 'undefined'
+      ? `${window.location.protocol}//${window.location.hostname}:3000`
+      : baseUrl || 'http://localhost:3000';
+
+    socket = io(socketUrl, {
       auth: { token },
       transports: ['websocket', 'polling'],
     });
