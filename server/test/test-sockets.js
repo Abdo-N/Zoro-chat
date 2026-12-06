@@ -76,10 +76,19 @@ function sendMessage(socket, payload) {
   });
 }
 
+function sendSync(socket, payload) {
+  return new Promise((resolve, reject) => {
+    socket.emit('sync:request', payload, (ack) => {
+      resolve(ack);
+    });
+    setTimeout(() => reject(new Error('sync:request ack timed out')), 5000);
+  });
+}
+
 const results = [];
-function check(name, fn) {
+async function check(name, fn) {
   try {
-    fn();
+    await fn();
     results.push({ name, ok: true });
     console.log(`PASS: ${name}`);
   } catch (error) {
@@ -99,7 +108,7 @@ try {
   const aliceMsgs = trackMessages(alice);
   const bobMsgs = trackMessages(bob);
 
-  check('both clients connect', () => {
+  await check('both clients connect', async () => {
     if (!alice.connected) throw new Error('alice not connected');
     if (!bob.connected) throw new Error('bob not connected');
   });
@@ -119,7 +128,7 @@ try {
   const directEcho = await directEchoPromise;
   const bobEcho = await bobEchoPromise;
 
-  check('direct message ack created=true', () => {
+  await check('direct message ack created=true', async () => {
     eq(directAck.ok, true, 'directAck.ok');
     eq(directAck.created, true, 'directAck.created');
     eq(directAck.message.body, 'hello bob', 'directAck.message.body');
@@ -127,30 +136,30 @@ try {
     eq(directAck.message.recipient_id, 2, 'directAck.message.recipient_id');
   });
 
-  check('sender receives message:new echo', () => {
+  await check('sender receives message:new echo', async () => {
     if (!directEcho) throw new Error('sender did not receive message:new');
     eq(directEcho.message.uuid, 'direct-1', 'echo uuid');
   });
 
-  check('second client (same user room) receives message:new', () => {
+  await check('second client (same user room) receives message:new', async () => {
     if (!bobEcho) throw new Error('second client did not receive message:new');
     eq(bobEcho.message.uuid, 'direct-1', 'echo uuid');
   });
 
   const retryAck = await sendMessage(alice, directPayload);
 
-  check('retry ack created=false', () => {
+  await check('retry ack created=false', async () => {
     eq(retryAck.ok, true, 'retryAck.ok');
     eq(retryAck.created, false, 'retryAck.created');
   });
 
   const retryEcho = await waitForMessage(alice, 800);
-  check('retry does not rebroadcast message:new', () => {
+  await check('retry does not rebroadcast message:new', async () => {
     if (retryEcho !== null) throw new Error('retry should not emit message:new again');
   });
 
   const emptyAck = await sendMessage(alice, null);
-  check('empty payload returns 400', () => {
+  await check('empty payload returns 400', async () => {
     eq(emptyAck.ok, false, 'emptyAck.ok');
     eq(emptyAck.error.code, 400, 'emptyAck.error.code');
   });
@@ -162,7 +171,7 @@ try {
     body: '',
     sent_at: '2026-11-24T20:00:00.000Z',
   });
-  check('empty body returns 400', () => {
+  await check('empty body returns 400', async () => {
     eq(noBodyAck.ok, false, 'noBodyAck.ok');
     eq(noBodyAck.error.code, 400, 'noBodyAck.error.code');
   });
@@ -174,7 +183,7 @@ try {
     body: 'x',
     sent_at: '2026-11-24T20:00:00.000Z',
   });
-  check('both targets returns 400', () => {
+  await check('both targets returns 400', async () => {
     eq(bothAck.ok, false, 'bothAck.ok');
     eq(bothAck.error.code, 400, 'bothAck.error.code');
   });
@@ -186,7 +195,7 @@ try {
     body: 'x',
     sent_at: '2026-11-24T20:00:00.000Z',
   });
-  check('neither target returns 400', () => {
+  await check('neither target returns 400', async () => {
     eq(neitherAck.ok, false, 'neitherAck.ok');
     eq(neitherAck.error.code, 400, 'neitherAck.error.code');
   });
@@ -198,7 +207,7 @@ try {
     body: 'x',
     sent_at: '2026-11-24T20:00:00.000Z',
   });
-  check('nonexistent recipient returns 400', () => {
+  await check('nonexistent recipient returns 400', async () => {
     eq(badRecipientAck.ok, false, 'badRecipientAck.ok');
     eq(badRecipientAck.error.code, 400, 'badRecipientAck.error.code');
   });
@@ -214,15 +223,38 @@ try {
   const groupAck = await sendMessage(alice, groupPayload);
   const groupEcho = await groupEchoPromise;
 
-  check('group message ack created=true', () => {
+  await check('group message ack created=true', async () => {
     eq(groupAck.ok, true, 'groupAck.ok');
     eq(groupAck.created, true, 'groupAck.created');
     eq(groupAck.message.group_id, group1.id, 'groupAck.message.group_id');
   });
 
-  check('sender receives group message:new', () => {
+  await check('sender receives group message:new', async () => {
     if (!groupEcho) throw new Error('sender did not receive group message:new');
     eq(groupEcho.message.uuid, 'group-1', 'group echo uuid');
+  });
+
+  // Sync / catch-up tests.
+  const syncAck = await sendSync(alice, { afterSeq: 0, limit: 100 });
+
+  await check('sync:request ack ok with messages', async () => {
+    eq(syncAck.ok, true, 'syncAck.ok');
+    if (!Array.isArray(syncAck.messages)) throw new Error('syncAck.messages is not an array');
+    eq(syncAck.messages.length, 2, 'syncAck.messages.length (direct + group)');
+    eq(syncAck.messages[0].uuid, 'direct-1', 'first synced message uuid');
+    eq(syncAck.messages[1].uuid, 'group-1', 'second synced message uuid');
+  });
+
+  await check('sync:request with high afterSeq returns empty', async () => {
+    const highAck = await sendSync(alice, { afterSeq: 99999, limit: 100 });
+    eq(highAck.ok, true, 'highAck.ok');
+    eq(highAck.messages.length, 0, 'highAck.messages empty');
+  });
+
+  await check('sync:request invalid payload returns 400', async () => {
+    const badAck = await sendSync(alice, null);
+    eq(badAck.ok, false, 'badAck.ok');
+    eq(badAck.error.code, 400, 'badAck.error.code');
   });
 
   alice.disconnect();

@@ -1,5 +1,5 @@
 import { Server } from 'socket.io';
-import { sendMessage, ServiceError } from '../services/messageService.js';
+import { sendMessage, syncForUser, ServiceError } from '../services/messageService.js';
 
 // Attaches Socket.IO to the given HTTP server and registers all socket handlers.
 // Returns the io instance so callers (e.g. index.js) can keep a reference.
@@ -81,6 +81,31 @@ export function attachSocketIo(httpServer) {
       } catch (error) {
         // Wrap every handler in try/catch so one bad client cannot affect another socket.
         console.log(`message:send error from ${socketId2}:`, error.message);
+        const status = error.status || 500;
+        callback({
+          ok: false,
+          error: { code: status, message: error.message || 'Internal server error' },
+        });
+      }
+    });
+
+    // Handles client sync / catch-up requests after reconnect.
+    socket.on('sync:request', async (payload, callback) => {
+      const { id: socketId3, user: currentUser } = socket;
+      try {
+        // Reject malformed payloads without crashing the socket or affecting other clients.
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw new ServiceError(400, 'sync:request requires a JSON payload');
+        }
+
+        const { afterSeq, limit } = payload;
+        const messages = await syncForUser(currentUser.id, afterSeq, limit);
+
+        // Acknowledge success to the sender with the caught-up messages.
+        callback({ ok: true, messages });
+      } catch (error) {
+        // Wrap every handler in try/catch so one bad client cannot affect another socket.
+        console.log(`sync:request error from ${socketId3}:`, error.message);
         const status = error.status || 500;
         callback({
           ok: false,
