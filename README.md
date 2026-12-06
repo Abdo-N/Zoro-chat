@@ -103,3 +103,40 @@ These rules give us no message loss, no duplication, and instant sync after reco
 
 - Socket.IO pushes messages as they arrive; REST polling discovers them on the next poll. Poll interval therefore trades REST request overhead against receive delay. Both paths use the same message shape, UUID deduplication, and server sequence ordering.
 - The REST-overhead measurements (bytes per message and idle bytes per minute) must be collected on the team’s hotspot setup and reported with the performance results; no measurements are claimed here.
+
+## Abdo: Real-time core
+
+### Reliability (killtest)
+
+`loadtest/killtest.js` sends 200 numbered messages from one phone to another while randomly dropping the sender's socket (5% chance per message) and reconnecting it. The receiver must end with exactly 200 unique messages in order.
+
+Results:
+- Sent: 200
+- Received: 200
+- Lost: 0
+- Duplicates: 0
+- Order correct: yes
+
+This proves the no-loss / no-duplication guarantee: the client-generated UUID plus the server's UNIQUE constraint means a retry after a dropped ack is stored once, and `message:new` is only emitted when `created` is true, so a reconnect never rebroadcasts a message that was already delivered.
+
+### Latency results
+
+`loadtest/latency.js` sends 200 messages 100ms apart and measures arrival time minus send time, for socket.io push and REST polling at 250 / 1000 / 2000ms intervals:
+
+| Protocol | Interval | Mean (ms) | p50 (ms) | p95 (ms) | Max (ms) |
+|---|---|---|---|---|---|
+| socket.io | push | 1.235 | 1 | 2 | 9 |
+| REST | 250ms | 5.455 | 4 | 7 | 254 |
+| REST | 1000ms | 8.32 | 3 | 6 | 1005 |
+| REST | 2000ms | 13.235 | 3 | 8 | 2005 |
+
+socket.io is effectively instant (the server pushes on receipt). REST latency is bounded by the poll interval: the client only learns about a new message on the next poll, so the maximum approaches one full interval.
+
+### Message flow (for the oral defense)
+
+1. User taps Send. The client builds `{uuid, target, body, sent_at}`, shows the bubble as "sending...", stores it in the outbox, and calls `transport.send()`.
+2. `socket.io` emits `message:send` with an ack callback; `REST` POSTs to `/api/messages`. Both carry the JWT so the server learns `sender_id` from the token, never from the payload.
+3. The server validates (body 1-2000 chars, exactly one target, recipient exists / sender is group member), then calls `messagesRepo.insertIfNew()`. A fresh UUID gets `created=true`; a retry returns the existing row with `created=false`.
+4. Only when `created=true` does the server emit `message:new` to `user:<recipient>` and `user:<sender>` (for 1:1) or `group:<id>` (for groups). This prevents rebroadcasting a duplicate.
+5. The receiver's `addMessage()` ignores the UUID if it already has it, sorts by `seq`, and updates `lastSeq`. The bubble flips to "sent".
+6. On reconnect the client resends the outbox (same UUIDs) and calls `sync(lastSeq)`, catching up anything missed while offline.

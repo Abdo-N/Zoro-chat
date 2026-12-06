@@ -1,14 +1,21 @@
-// store.jsx: app state container. Holds current user, messages, connection
-// status, and selected conversation. Screens subscribe via subscribe().
+// store.jsx: client-side state for the real-time core slice.
+// Holds the current user, all messages, connection status, selected
+// conversation, and lastSeq. Every screen subscribes via subscribe().
+// This is Abdo's slice: addMessage() dedupes by uuid and sorts by seq,
+// so no message is ever shown twice and order is deterministic.
 import { createSocketTransport } from '../api/socketTransport.js';
 import { add as outboxAdd, remove as outboxRemove, all as outboxAll } from '../api/outbox.js';
 
+// REST base origin: same origin in dev (Vite), so auth calls go to the
+// same laptop server that serves the socket.io endpoint on port 3000.
 const API_BASE = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
 
 const transport = createSocketTransport({
   outbox: { all: outboxAll, remove: outboxRemove },
 });
 
+// lastSeq is the catch-up cursor: on every connect we ask the server for
+// messages with seq > lastSeq, so we never re-fetch what we already have.
 let state = {
   user: null,
   messages: [],
@@ -38,13 +45,15 @@ export function subscribe(listener) {
   };
 }
 
-// Conversation key for grouping messages: direct => `user:<id>`, group => `group:<id>`.
+// Conversation key groups messages by their target: direct messages use the
+// peer's id, group messages use the group id. This is how ChatScreen knows
+// which messages belong to the open conversation.
 function conversationKey(message) {
   if (message.group_id) return `group:${message.group_id}`;
   return `user:${message.recipient_id ?? message.sender_id}`;
 }
 
-// Filter messages for the currently selected conversation.
+// Return messages for the open conversation, newest last (ascending seq).
 export function messagesForConversation(conversation) {
   if (!conversation) return [];
   const key = conversation.type === 'group' ? `group:${conversation.id}` : `user:${conversation.id}`;
@@ -73,6 +82,8 @@ async function apiRequest(path, { method = 'GET', body } = {}) {
   return payload;
 }
 
+// Client-side wrapper for the server auth endpoints (Sameh's slice). The
+// store only calls them; it does not implement them.
 export async function register(username, password) {
   const result = await apiRequest('/auth/register', {
     method: 'POST',
@@ -90,6 +101,8 @@ export async function login(username, password) {
   const token = result.token;
   const user = result.user;
 
+  // Store the JWT and user, then open the socket with that token. The server
+  // verifies the JWT and derives sender_id from it — never from the client.
   setState({ user, token, status: 'online' });
   await transport.connect(token);
 }
@@ -103,14 +116,17 @@ export function selectConversation(conversation) {
   setState({ selectedConversation: conversation });
 }
 
-// Send a message through the active transport, then optimistically add it to state.
+// Send through the active transport, then optimistically add the stored
+// message to state so the UI shows it immediately (before the ack comes back).
 export async function sendMessage(message) {
   const sent = await transport.send(message);
   addMessage(sent);
   return sent;
 }
 
-// Add a message to state (from send, live push, or sync).
+// Add a message to state from any source: send, live push, or sync.
+// Ignores messages whose uuid we already have (dedupe across protocols and
+// retries), sorts by seq (the only ordering key), and bumps lastSeq.
 export function addMessage(message) {
   if (!message || !message.uuid) return;
   if (state.messages.some((m) => m.uuid === message.uuid)) return;
@@ -119,7 +135,8 @@ export function addMessage(message) {
   setState({ messages: next, lastSeq });
 }
 
-// Sync / catch-up from the server.
+// Catch-up after (re)connect: fetch everything after lastSeq and fold it in.
+// Live pushes arriving during sync are safe because addMessage dedupes by uuid.
 export async function sync(afterSeq = state.lastSeq) {
   const messages = await transport.sync(afterSeq);
   for (const message of messages) addMessage(message);
@@ -139,7 +156,10 @@ transport.onError((error) => {
   console.error('transport error:', error);
 });
 
-// Resend queued outbox messages when the socket comes back online.
+// Reliability: when the socket comes back online, resend every message still
+// sitting in the outbox (same uuids, so the server dedupes), then clear each
+// one once the ack arrives. If a resend fails we leave it in the outbox so
+// the next reconnect retries it — this is the no-loss guarantee.
 let outboxResending = false;
 transport.onStatus((status) => {
   if (status === 'online' && !outboxResending) {
@@ -153,7 +173,7 @@ transport.onStatus((status) => {
           addMessage(sent);
         })
         .catch((error) => {
-          // Leave the message in the outbox; it will be retried on next reconnect.
+          // Keep it queued; next time we go online we try again.
           console.error('outbox resend failed:', error.message);
         });
     }
