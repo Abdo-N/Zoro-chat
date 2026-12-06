@@ -3,6 +3,8 @@
 import { createSocketTransport } from '../api/socketTransport.js';
 import { add as outboxAdd, remove as outboxRemove, all as outboxAll } from '../api/outbox.js';
 
+const API_BASE = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
+
 const transport = createSocketTransport({
   outbox: { all: outboxAll, remove: outboxRemove },
 });
@@ -13,6 +15,7 @@ let state = {
   status: 'offline',
   selectedConversation: null, // { type: 'user' | 'group', id }
   lastSeq: 0,
+  token: null,
 };
 
 const listeners = new Set();
@@ -48,17 +51,52 @@ export function messagesForConversation(conversation) {
   return state.messages.filter((m) => conversationKey(m) === key).sort((a, b) => a.seq - b.seq);
 }
 
+async function apiRequest(path, { method = 'GET', body } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const response = await fetch(`${API_BASE}/api${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`Server returned status ${response.status}`);
+  }
+  if (!response.ok) {
+    const err = new Error(payload?.error || `Request failed with status ${response.status}`);
+    err.status = response.status;
+    throw err;
+  }
+  return payload;
+}
+
+export async function register(username, password) {
+  const result = await apiRequest('/auth/register', {
+    method: 'POST',
+    body: { username, password },
+  });
+  return result;
+}
+
 export async function login(username, password) {
-  // Stub login: server auth accepts any non-empty token. Store user info locally.
-  // Real flow hits POST /api/auth/login and stores the JWT.
-  const user = { id: 1, username };
-  setState({ user });
-  await transport.connect('stub-token');
+  const result = await apiRequest('/auth/login', {
+    method: 'POST',
+    body: { username, password },
+  });
+
+  const token = result.token;
+  const user = result.user;
+
+  setState({ user, token, status: 'online' });
+  await transport.connect(token);
 }
 
 export async function logout() {
   transport.disconnect();
-  setState({ user: null, messages: [], status: 'offline', selectedConversation: null, lastSeq: 0 });
+  setState({ user: null, messages: [], status: 'offline', selectedConversation: null, lastSeq: 0, token: null });
 }
 
 export function selectConversation(conversation) {
@@ -99,6 +137,28 @@ transport.onStatus((status) => {
 
 transport.onError((error) => {
   console.error('transport error:', error);
+});
+
+// Resend queued outbox messages when the socket comes back online.
+let outboxResending = false;
+transport.onStatus((status) => {
+  if (status === 'online' && !outboxResending) {
+    outboxResending = true;
+    const queued = outboxAll();
+    for (const message of queued) {
+      transport
+        .send(message)
+        .then((sent) => {
+          outboxRemove(message.uuid);
+          addMessage(sent);
+        })
+        .catch((error) => {
+          // Leave the message in the outbox; it will be retried on next reconnect.
+          console.error('outbox resend failed:', error.message);
+        });
+    }
+    outboxResending = false;
+  }
 });
 
 export { transport };
