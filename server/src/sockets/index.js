@@ -75,8 +75,9 @@ export function attachSocketIo(httpServer) {
           }
         }
 
-        // Acknowledge success to the sender.
-        callback({ ok: true, message });
+        // Acknowledge success to the sender. Include `created` so the client
+        // can tell whether this was a new message or a deduped retry.
+        callback({ ok: true, message, created });
       } catch (error) {
         // Wrap every handler in try/catch so one bad client cannot affect another socket.
         console.log(`message:send error from ${socketId2}:`, error.message);
