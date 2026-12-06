@@ -1,9 +1,12 @@
 import { Server } from 'socket.io';
 import { sendMessage, syncForUser, ServiceError } from '../services/messageService.js';
+import { listForUser } from '../db/groupsRepo.js';
+import { verifySocketToken } from '../auth/index.js';
+import { messageStored, socketConnected, socketDisconnected } from '../metrics/metrics.js';
 
 // Attaches Socket.IO to the given HTTP server and registers all socket handlers.
 // Returns the io instance so callers (e.g. index.js) can keep a reference.
-export function attachSocketIo(httpServer) {
+export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
   const io = new Server(httpServer, {
     cors: {
       origin: '*',
@@ -13,15 +16,21 @@ export function attachSocketIo(httpServer) {
     allowEIO3: true,
   });
 
-  // Stub socket auth verifier.
-  // Accepts any non-empty token from the handshake auth and attaches a stub user.
-  // Real JWT verification replaces this later (sender_id comes from the verified JWT).
+  // Socket auth verifier: verifies the JWT from handshake auth and attaches
+  // the verified user to the socket. sender_id always comes from the JWT, never
+  // from the client payload.
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token;
     if (typeof token !== 'string' || token.trim() === '') {
       return next(new Error('Authentication required: provide a token'));
     }
-    socket.user = { id: 1, username: 'stub-user' };
+    let user;
+    try {
+      user = verifySocketToken(token);
+    } catch (error) {
+      return next(new Error('Invalid or expired token'));
+    }
+    socket.user = user;
     next();
   });
 
@@ -29,12 +38,28 @@ export function attachSocketIo(httpServer) {
     const { id: socketId, user } = socket;
     console.log(`socket connected: ${socketId} user=${user.id}`);
 
+    // Track connection for metrics.
+    socketConnected(user);
+
     // Put this socket in the user's personal room so we can push messages to them directly.
     socket.join(`user:${user.id}`);
+
+    // Join group rooms for every group this user is a member of, so group
+    // messages can be broadcast to all members' sockets.
+    try {
+      const groups = listForUser(user.id);
+      for (const group of groups) {
+        socket.join(`group:${group.id}`);
+        console.log(`socket joined group room: group=${group.id} socket=${socketId}`);
+      }
+    } catch (error) {
+      console.log(`group room join error for socket=${socketId}:`, error.message);
+    }
 
     // Log every disconnection so we can confirm each socket is handled independently.
     socket.on('disconnect', (reason) => {
       console.log(`socket disconnected: ${socketId} user=${user.id} reason=${reason}`);
+      socketDisconnected(user);
     });
 
     // Handles client-sent messages.
@@ -56,6 +81,11 @@ export function attachSocketIo(httpServer) {
         });
 
         const { message, created } = result;
+
+        // Track stored message for metrics (only new messages, not deduped retries).
+        if (created) {
+          messageStored('socket');
+        }
 
         // Only push live delivery when this is a brand-new message.
         // Retries with an existing uuid must not rebroadcast to other clients.

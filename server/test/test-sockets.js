@@ -5,8 +5,13 @@ import { Server } from 'socket.io';
 import { io } from 'socket.io-client';
 import { attachSocketIo } from '../src/sockets/index.js';
 import { db } from '../src/db/index.js';
+import { signToken } from '../src/auth/index.js';
 
-// Seed data with predictable IDs (stub auth assigns every socket to user 1).
+function makeToken(user) {
+  return signToken({ id: user.id, username: user.username });
+}
+
+// Seed data with predictable IDs (real JWT auth: token encodes the user id).
 if (!db.prepare('SELECT 1 FROM users WHERE id = 1').get()) {
   db.prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)').run(1, 'test-user-1', 'hash');
 }
@@ -40,7 +45,10 @@ await once(httpServer, 'listening');
 const port = httpServer.address().port;
 const url = `http://127.0.0.1:${port}`;
 
-function connectClient(token = 'any-token') {
+const aliceToken = makeToken({ id: 1, username: 'test-user-1' });
+const bobToken = makeToken({ id: 2, username: 'test-user-2' });
+
+function connectClient(token) {
   return new Promise((resolve, reject) => {
     const socket = io(url, {
       auth: { token },
@@ -102,8 +110,8 @@ function eq(actual, expected, msg) {
 }
 
 try {
-  const alice = await connectClient('token-alice');
-  const bob = await connectClient('token-bob'); // stub auth: both are user 1
+  const alice = await connectClient(aliceToken);
+  const bob = await connectClient(bobToken); // real JWT auth: alice is user 1, bob is user 2
 
   const aliceMsgs = trackMessages(alice);
   const bobMsgs = trackMessages(bob);
