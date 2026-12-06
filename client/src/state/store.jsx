@@ -1,6 +1,7 @@
 // store.jsx: app state container. Holds current user, messages, connection
 // status, and selected conversation. Screens subscribe via subscribe().
 import { createSocketTransport } from '../api/socketTransport.js';
+import { add as outboxAdd, remove as outboxRemove, all as outboxAll } from '../api/outbox.js';
 
 const transport = createSocketTransport({
   outbox: { all: outboxAll, remove: outboxRemove },
