@@ -1,5 +1,5 @@
 // ListScreen.jsx: user and group list. Select a conversation to open chat.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getState, subscribe, selectConversation } from '../state/store.jsx';
 
 export default function ListScreen() {
