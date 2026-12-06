@@ -4,6 +4,7 @@ import { getState, subscribe, logout } from './state/store.jsx';
 import AuthScreen from './screens/AuthScreen.jsx';
 import ListScreen from './screens/ListScreen.jsx';
 import ChatScreen from './screens/ChatScreen.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 
 export default function App() {
   const [state, setLocalState] = useState(getState());
@@ -30,8 +31,16 @@ export default function App() {
         </div>
       )}
       {screen === 'auth' && <AuthScreen />}
-      {screen === 'list' && <ListScreen />}
-      {screen === 'chat' && <ChatScreen />}
+      {screen === 'list' && (
+        <ErrorBoundary>
+          <ListScreen />
+        </ErrorBoundary>
+      )}
+      {screen === 'chat' && (
+        <ErrorBoundary>
+          <ChatScreen />
+        </ErrorBoundary>
+      )}
       <div ref={messagesEnd} />
     </main>
   );
