@@ -3,8 +3,8 @@ import { once } from 'node:events';
 import express from 'express';
 import { Server } from 'socket.io';
 import { io } from 'socket.io-client';
-import { attachSocketIo } from './src/sockets/index.js';
-import { db } from './src/db/index.js';
+import { attachSocketIo } from '../src/sockets/index.js';
+import { db } from '../src/db/index.js';
 
 // Seed data with predictable IDs (stub auth assigns every socket to user 1).
 if (!db.prepare('SELECT 1 FROM users WHERE id = 1').get()) {
