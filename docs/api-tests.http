@@ -3,8 +3,8 @@
 @recipientId = 2
 @groupId = 1
 @messageUuid = 5f0c2a9e-7b41-4d3a-9c18-2e6a1b0f44e1
-@username = sameh_api_test
-@password = replace-with-a-test-password
+@username = zoro
+@password = welovezoro
 
 ### Register a user (201; use a fresh username)
 POST {{baseUrl}}/api/auth/register

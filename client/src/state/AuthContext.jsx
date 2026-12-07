@@ -1,0 +1,138 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  apiFetch,
+  AUTH_EXPIRED_EVENT,
+  AUTH_STORAGE_KEY,
+} from '../api/http.js';
+import {
+  getState,
+  logout as logoutFromStore,
+  setState,
+  subscribe,
+  transport,
+} from './store.jsx';
+
+const AuthContext = createContext(null);
+
+function validSession(session) {
+  return typeof session?.token === 'string'
+    && session.token.length > 0
+    && Number.isSafeInteger(session.user?.id)
+    && session.user.id > 0
+    && typeof session.user.username === 'string';
+}
+
+function clearSavedSession() {
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem(AUTH_STORAGE_KEY);
+  }
+}
+
+async function establishSession(session) {
+  if (!validSession(session)) {
+    throw new Error('The server returned an invalid authentication session');
+  }
+
+  window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
+  setState({ user: session.user, token: session.token, status: 'offline' });
+
+  try {
+    await transport.connect(session.token);
+  } catch (error) {
+    clearSavedSession();
+    await logoutFromStore();
+    throw new Error(`Signed in, but could not connect to messaging: ${error.message}`);
+  }
+
+  return session.user;
+}
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(getState().user);
+  const [token, setToken] = useState(getState().token);
+  const restoredSession = useRef(false);
+
+  useEffect(() => {
+    const unsubscribe = subscribe((state) => {
+      setUser(state.user);
+      setToken(state.token);
+    });
+    const handleExpiredSession = () => {
+      clearSavedSession();
+      logoutFromStore();
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleExpiredSession);
+
+    if (!restoredSession.current) {
+      restoredSession.current = true;
+      const saved = window.localStorage.getItem(AUTH_STORAGE_KEY);
+
+      if (saved) {
+        let session;
+        try {
+          session = JSON.parse(saved);
+        } catch {
+          clearSavedSession();
+        }
+
+        if (session && !validSession(session)) clearSavedSession();
+        if (validSession(session)) {
+          setState({ user: session.user, token: session.token, status: 'offline' });
+          transport.connect(session.token).catch(async (error) => {
+            clearSavedSession();
+            await logoutFromStore();
+            console.error('Could not restore the saved session:', error.message);
+          });
+        }
+      }
+    }
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener(AUTH_EXPIRED_EVENT, handleExpiredSession);
+    };
+  }, []);
+
+  async function login(username, password) {
+    const session = await apiFetch('/auth/login', {
+      method: 'POST',
+      body: { username, password },
+      authenticated: false,
+    });
+    return establishSession(session);
+  }
+
+  async function register(username, password) {
+    const session = await apiFetch('/auth/register', {
+      method: 'POST',
+      body: { username, password },
+      authenticated: false,
+    });
+    return establishSession(session);
+  }
+
+  async function logout() {
+    clearSavedSession();
+    await logoutFromStore();
+  }
+
+  return (
+    <AuthContext.Provider value={{ user, token, login, register, logout }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return context;
+}
