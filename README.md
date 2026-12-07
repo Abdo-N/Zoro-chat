@@ -140,3 +140,73 @@ socket.io is effectively instant (the server pushes on receipt). REST latency is
 4. Only when `created=true` does the server emit `message:new` to `user:<recipient>` and `user:<sender>` (for 1:1) or `group:<id>` (for groups). This prevents rebroadcasting a duplicate.
 5. The receiver's `addMessage()` ignores the UUID if it already has it, sorts by `seq`, and updates `lastSeq`. The bubble flips to "sent".
 6. On reconnect the client resends the outbox (same UUIDs) and calls `sync(lastSeq)`, catching up anything missed while offline.
+
+## Abdelaziz: Group Features and Performance Evaluation
+
+### Live group events
+
+- `server/src/sockets/index.js`
+    - Manages Socket.IO group rooms and broadcasts group events.
+    - Prevents group messages from being delivered twice to their sender.
+- `server/src/routes/groups.js`
+    - Notifies connected members when a group is created or a new member is added.
+
+### Group-creation interface
+
+- `client/src/screens/ListScreen.jsx`
+    - Loads users and groups, and provides the form to create a group and select its members.
+    - Displays loading, success, and error feedback.
+- `client/src/state/store.jsx`
+    - Provides the API helpers to load users, load groups, and create a group.
+- `client/src/styles.css`
+    - Styles the group form, member choices, and success message.
+
+### Fan-out load test
+
+- `loadtest/common.js`
+    - Provides shared helpers for averages, percentiles, measurement summaries, rounding, and CSV output.
+- `loadtest/fanout.js`
+    - Sends group messages to connected test clients, measures delivery latency, and checks for missing or duplicate deliveries.
+- `loadtest/results/fanout.csv`
+    - Records the measured results.
+
+| Clients | Messages | Expected deliveries | Observed deliveries | Duplicates | Mean latency | p95 latency |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 50 | 500 | 500 | 0 | 0.966 ms | 2.554 ms |
+
+The initial run detected duplicate delivery to the sender. After correcting group-message emission, all 500 expected deliveries arrived with no duplicates.
+
+### Message-history performance
+
+- `loadtest/results/history.csv`
+    - Records the results of running the history benchmark with and without the `idx_msg_group` index. The existing benchmark uses temporary databases with 1,000, 10,000, and 100,000 message rows.
+
+Average query time in milliseconds:
+
+| Database rows | Busy group, with index | Busy group, without index | Older group, with index | Older group, without index |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.1756 | 0.1696 | 0.1599 | 0.1937 |
+| 10,000 | 0.1471 | 0.1578 | 0.1602 | 0.7116 |
+| 100,000 | 0.1666 | 0.1810 | 0.1442 | 5.7212 |
+
+At 100,000 rows, the older-group query was approximately **39.68× faster with the index**. Every query returned the requested 50 messages.
+
+### Reproducing the performance tests
+
+Run from the repository root:
+
+```powershell
+node loadtest\fanout.js
+node loadtest\history.js
+```
+
+The tests write their CSV output under `loadtest\results\`.
+
+
+
+
+
+
+
+
+
