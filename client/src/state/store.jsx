@@ -92,6 +92,26 @@ export async function register(username, password) {
   return result;
 }
 
+
+export async function listUsers() {
+  const result = await apiRequest('/users');
+  return result.users;
+}
+
+export async function listGroups() {
+  const result = await apiRequest('/groups');
+  return result.groups;
+}
+
+export async function createGroup(name, memberIds) {
+  const result = await apiRequest('/groups', {
+    method: 'POST',
+    body: { name, member_ids: memberIds },
+  });
+  return result.group;
+}
+
+
 export async function login(username, password) {
   const result = await apiRequest('/auth/login', {
     method: 'POST',

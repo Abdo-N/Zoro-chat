@@ -1,24 +1,68 @@
 // ListScreen.jsx: user and group list. Select a conversation to open chat.
 import { useEffect, useState } from 'react';
-import { getState, subscribe, selectConversation } from '../state/store.jsx';
+import {
+  createGroup,
+  listGroups,
+  listUsers,
+  selectConversation,
+} from '../state/store.jsx';
 
 export default function ListScreen() {
-  const [state, setLocalState] = useState(getState());
-
-  const allUsers = [
-    { id: 2, username: 'Bob' },
-    { id: 3, username: 'Carol' },
-  ];
-  // Exclude the logged-in user from the direct-message list.
-  const users = state.user ? allUsers.filter((u) => u.id !== state.user.id) : allUsers;
-  const groups = [
-    { id: 1, name: 'Team' },
-  ];
+  const [users, setUsers] = useState([]);
+  const [groups, setGroups] = useState([]);
+  const [groupName, setGroupName] = useState('');
+  const [selectedMemberIds, setSelectedMemberIds] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+  const [success, setSuccess] = useState(null);
 
   useEffect(() => {
-    const unsubscribe = subscribe(setLocalState);
-    return unsubscribe;
+    let active = true;
+    Promise.all([listUsers(), listGroups()])
+      .then(([availableUsers, userGroups]) => {
+        if (!active) return;
+        setUsers(availableUsers);
+        setGroups(userGroups);
+      })
+      .catch((err) => {
+        if (active) setError(err.message || 'Could not load users and groups');
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
+
+  function toggleMember(memberId) {
+    setSelectedMemberIds((selected) => (
+      selected.includes(memberId)
+        ? selected.filter((id) => id !== memberId)
+        : [...selected, memberId]
+    ));
+  }
+
+  async function handleCreateGroup(event) {
+    event.preventDefault();
+    setError(null);
+    setSuccess(null);
+    setIsSubmitting(true);
+
+    try {
+      const group = await createGroup(groupName.trim(), selectedMemberIds);
+      setGroups((currentGroups) => [...currentGroups, group]);
+      setGroupName('');
+      setSelectedMemberIds([]);
+      setSuccess(`"${group.name}" was created successfully.`);
+    } catch (err) {
+      setError(err.message || 'Could not create group');
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
 
   return (
     <div className="list-screen">
@@ -37,6 +81,48 @@ export default function ListScreen() {
             </li>
           ))}
         </ul>
+      </section>
+      <section>
+        <h3>Create a group</h3>
+        {error && <div className="error" role="alert">{error}</div>}
+        {success && <div className="success" role="status">{success}</div>}
+        <form className="group-form" onSubmit={handleCreateGroup}>
+          <label htmlFor="group-name">Group name</label>
+          <input
+            id="group-name"
+            value={groupName}
+            onChange={(event) => setGroupName(event.target.value)}
+            maxLength={100}
+            required
+            disabled={isLoading || isSubmitting}
+          />
+          <fieldset disabled={isLoading || isSubmitting || users.length === 0}>
+            <legend>Choose members</legend>
+            {isLoading ? (
+              <p>Loading users...</p>
+            ) : users.length === 0 ? (
+              <p>No other users are available to add.</p>
+            ) : (
+              users.map((user) => (
+                <label className="group-member" key={user.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedMemberIds.includes(user.id)}
+                    onChange={() => toggleMember(user.id)}
+                  />
+                  {user.username}
+                </label>
+              ))
+            )}
+          </fieldset>
+          <button
+            className="button"
+            type="submit"
+            disabled={isLoading || isSubmitting || !groupName.trim() || selectedMemberIds.length === 0}
+          >
+            {isSubmitting ? 'Creating...' : 'Create group'}
+          </button>
+        </form>
       </section>
       <section>
         <h3>Groups</h3>

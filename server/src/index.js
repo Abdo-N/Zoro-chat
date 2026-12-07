@@ -11,6 +11,7 @@ import {
   attachSocketIo,
   createGroupEvents,
 } from './sockets/index.js';
+import { createAuthRouter } from './routes/auth.js';
 
 const app = express();
 
@@ -29,6 +30,8 @@ const io = attachSocketIo(httpServer);
 const groupEvents = createGroupEvents(io);
 
 app.use('/api', createMetricsRouter({ metrics }));
+
+app.use('/api', createAuthRouter({ usersRepo, requireAuth }));
 
 app.use('/api', createGroupsRouter({
   requireAuth,
