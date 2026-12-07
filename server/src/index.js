@@ -12,10 +12,14 @@ import {
   createGroupEvents,
 } from './sockets/index.js';
 import { createAuthRouter } from './routes/auth.js';
+import * as usersRepo from './db/usersRepo.js';
+import { createAuthRouter } from './routes/auth.js';
 
 const app = express();
+const port = process.env.PORT || 3000;
 
 app.use(express.json());
+app.use('/api', createAuthRouter({ usersRepo }));
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok' });
@@ -32,6 +36,9 @@ const groupEvents = createGroupEvents(io);
 app.use('/api', createMetricsRouter({ metrics }));
 
 app.use('/api', createAuthRouter({ usersRepo, requireAuth }));
+app.use('/', (_req, res) => {
+  res.send('Hello from the server!');
+});
 
 app.use('/api', createGroupsRouter({
   requireAuth,
@@ -42,4 +49,6 @@ app.use('/api', createGroupsRouter({
 
 httpServer.listen(config.port, config.host, () => {
   console.log(`Server listening on http://${config.host}:${config.port}`);
+app.listen(port, () => {
+  console.log(`Server listening on port ${port}`);
 });
