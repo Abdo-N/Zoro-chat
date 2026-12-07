@@ -91,15 +91,14 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
         // Retries with an existing uuid must not rebroadcast to other clients.
         if (created) {
           const rooms = [];
+
           if (message.group_id) {
-            // Group message: broadcast to the group room.
             rooms.push(`group:${message.group_id}`);
           } else if (message.recipient_id) {
-            // Direct message: deliver to the recipient's personal room.
             rooms.push(`user:${message.recipient_id}`);
+            rooms.push(`user:${currentUser.id}`);
           }
-          // Also deliver to the sender's room so their other devices update.
-          rooms.push(`user:${currentUser.id}`);
+
           for (const room of rooms) {
             io.to(room).emit('message:new', { message });
           }
