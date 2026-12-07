@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  createSocketTransport,
+  LAST_SEQ_STORAGE_PREFIX,
+} from '../src/api/socketTransport.js';
+
+class FakeSocket {
+  constructor(syncResponses) {
+    this.handlers = new Map();
+    this.onceHandlers = new Map();
+    this.emitted = [];
+    this.syncResponses = syncResponses;
+    this.connected = false;
+    this.io = {
+      handlers: new Map(),
+      on: (event, callback) => this.io.handlers.set(event, callback),
+      trigger: (event, ...args) => this.io.handlers.get(event)?.(...args),
+    };
+  }
+
+  on(event, callback) {
+    const callbacks = this.handlers.get(event) ?? [];
+    callbacks.push(callback);
+    this.handlers.set(event, callbacks);
+    return this;
+  }
+
+  once(event, callback) {
+    const callbacks = this.onceHandlers.get(event) ?? [];
+    callbacks.push(callback);
+    this.onceHandlers.set(event, callbacks);
+    return this;
+  }
+
+  emit(event, payload, callback) {
+    this.emitted.push({ event, payload });
+    if (event === 'sync:request') {
+      callback({ ok: true, messages: this.syncResponses.shift() ?? [] });
+    } else if (event === 'message:send') {
+      callback({ ok: true, message: { ...payload, seq: 20 } });
+    }
+  }
+
+  trigger(event, ...args) {
+    for (const callback of this.handlers.get(event) ?? []) callback(...args);
+    const onceCallbacks = this.onceHandlers.get(event) ?? [];
+    this.onceHandlers.delete(event);
+    for (const callback of onceCallbacks) callback(...args);
+  }
+
+  disconnect() {
+    this.connected = false;
+    this.trigger('disconnect', 'io client disconnect');
+  }
+}
+
+function installWindow() {
+  const values = new Map();
+  const originalWindow = globalThis.window;
+  globalThis.window = {
+    location: {
+      protocol: 'http:',
+      hostname: 'localhost',
+    },
+    localStorage: {
+      getItem: key => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: key => values.delete(key),
+    },
+  };
+  return {
+    values,
+    restore() {
+      globalThis.window = originalWindow;
+    },
+  };
+}
+
+test('socket transport authenticates and syncs from the saved cursor on every connect', async (t) => {
+  const browser = installWindow();
+  t.after(browser.restore);
+  const userId = 42;
+  const cursorKey = `${LAST_SEQ_STORAGE_PREFIX}${userId}`;
+  browser.values.set(cursorKey, '10');
+  const encodedPayload = Buffer
+    .from(JSON.stringify({ id: userId, username: 'sameh' }))
+    .toString('base64url');
+  const token = `header.${encodedPayload}.signature`;
+  const socket = new FakeSocket([[
+    { uuid: 'synced-message', seq: 11 },
+  ], []]);
+  const transport = createSocketTransport({
+    outbox: { all: () => [], remove: () => {} },
+    ioFactory: (url, options) => {
+      assert.equal(url, 'http://localhost:3000');
+      assert.deepEqual(options.auth, { token });
+      return socket;
+    },
+  });
+  const received = [];
+  const statuses = [];
+  transport.onMessage(message => received.push(message));
+  transport.onStatus(status => statuses.push(status));
+
+  const connecting = transport.connect(token);
+  socket.connected = true;
+  socket.trigger('connect');
+  await connecting;
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(socket.emitted[0], {
+    event: 'sync:request',
+    payload: { afterSeq: 10, limit: 100 },
+  });
+  assert.deepEqual(received, [{ uuid: 'synced-message', seq: 11 }]);
+  assert.equal(browser.values.get(cursorKey), '11');
+
+  socket.connected = false;
+  socket.trigger('disconnect', 'transport close');
+  socket.io.trigger('reconnect_attempt');
+  socket.connected = true;
+  socket.trigger('connect');
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(socket.emitted[1], {
+    event: 'sync:request',
+    payload: { afterSeq: 11, limit: 100 },
+  });
+  assert.ok(statuses.includes('reconnecting'));
+  transport.disconnect();
+});

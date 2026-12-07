@@ -5,4 +5,5 @@ node_modules/
 *.db-shm
 client/dist/
 AGENTS.md
+SAMEH_PROGRESS.md
 .DS_Store

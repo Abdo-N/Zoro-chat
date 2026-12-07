@@ -3,6 +3,20 @@
 // ChatScreen must not know which transport is active.
 import { io } from 'socket.io-client';
 
+export const LAST_SEQ_STORAGE_PREFIX = 'messaging-app-last-seq:';
+
+function userIdFromToken(token) {
+  try {
+    const encodedPayload = token.split('.')[1];
+    if (!encodedPayload) return null;
+    const base64 = encodedPayload.replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')));
+    return Number.isSafeInteger(payload.id) && payload.id > 0 ? payload.id : null;
+  } catch {
+    return null;
+  }
+}
+
 // Transport dependency checks, mirroring restTransport.
 function requireTransportDependencies({ outbox }) {
   if (!outbox || typeof outbox.all !== 'function' || typeof outbox.remove !== 'function') {
@@ -13,16 +27,63 @@ function requireTransportDependencies({ outbox }) {
 export function createSocketTransport({
   baseUrl = '',
   outbox,
+  ioFactory = io,
 } = {}) {
   requireTransportDependencies({ outbox });
 
   let socket = null;
-  let token = null;
   let active = false;
   let status = 'offline';
+  let cursorUserId = null;
+  let lastSeq = 0;
   const messages = new Set();
   const statuses = new Set();
   const errors = new Set();
+
+  function cursorStorageKey() {
+    return cursorUserId === null
+      ? null
+      : `${LAST_SEQ_STORAGE_PREFIX}${cursorUserId}`;
+  }
+
+  function readLastSeq() {
+    const key = cursorStorageKey();
+    if (!key || typeof window === 'undefined') return 0;
+
+    try {
+      const saved = window.localStorage.getItem(key);
+      if (saved === null) return 0;
+      const value = Number(saved);
+      if (Number.isSafeInteger(value) && value >= 0) return value;
+      window.localStorage.removeItem(key);
+      reportError(new Error('Invalid saved sync cursor; starting message sync from the beginning'));
+    } catch (error) {
+      reportError(new Error(`Could not read the saved sync cursor: ${error.message}`));
+    }
+
+    return 0;
+  }
+
+  function rememberMessage(message) {
+    if (!Number.isSafeInteger(message?.seq) || message.seq < 0 || message.seq <= lastSeq) {
+      return;
+    }
+
+    lastSeq = message.seq;
+    const key = cursorStorageKey();
+    if (!key || typeof window === 'undefined') return;
+
+    try {
+      window.localStorage.setItem(key, String(lastSeq));
+    } catch (error) {
+      reportError(new Error(`Could not save the message sync cursor: ${error.message}`));
+    }
+  }
+
+  function publishMessage(message) {
+    rememberMessage(message);
+    for (const listener of messages) listener(message);
+  }
 
   function setStatus(nextStatus) {
     if (status === nextStatus) return;
@@ -35,12 +96,11 @@ export function createSocketTransport({
   }
 
   function stopConnection() {
-    if (socket) {
-      socket.disconnect();
-      socket = null;
-    }
+    const previousSocket = socket;
     active = false;
-    token = null;
+    socket = null;
+    cursorUserId = null;
+    if (previousSocket) previousSocket.disconnect();
     setStatus('offline');
   }
 
@@ -50,8 +110,10 @@ export function createSocketTransport({
     }
 
     stopConnection();
-    token = nextToken;
+    cursorUserId = userIdFromToken(nextToken);
+    lastSeq = readLastSeq();
     active = true;
+    setStatus('reconnecting');
 
     // Connect to the Socket.IO server on the same host as this page, port 3000.
     // This works both on localhost and from other devices on the same network.
@@ -59,45 +121,64 @@ export function createSocketTransport({
       ? `${window.location.protocol}//${window.location.hostname}:3000`
       : baseUrl || 'http://localhost:3000';
 
-    socket = io(socketUrl, {
-      auth: { token },
+    const connectingSocket = ioFactory(socketUrl, {
+      auth: { token: nextToken },
       transports: ['websocket', 'polling'],
     });
+    socket = connectingSocket;
 
-    socket.on('connect', () => {
+    connectingSocket.on('connect', () => {
       setStatus('online');
+      sync(lastSeq)
+        .then((syncedMessages) => {
+          if (!active || socket !== connectingSocket) return;
+          for (const message of syncedMessages) publishMessage(message);
+        })
+        .catch((error) => {
+          reportError(new Error(`Message sync after connect failed: ${error.message}`));
+        });
     });
 
-    socket.on('disconnect', () => {
-      setStatus('offline');
-      if (active) {
-        reportError(new Error('Socket disconnected'));
+    connectingSocket.on('disconnect', (reason) => {
+      if (active && socket === connectingSocket) {
+        setStatus('reconnecting');
+        reportError(new Error(`Socket disconnected: ${reason}`));
+      } else {
+        setStatus('offline');
       }
     });
 
-    socket.on('connect_error', (error) => {
-      setStatus('offline');
+    connectingSocket.on('connect_error', (error) => {
+      setStatus('reconnecting');
       reportError(error);
+    });
+    connectingSocket.io.on('reconnect_attempt', () => {
+      if (active && socket === connectingSocket) setStatus('reconnecting');
     });
 
     // Incoming live message from the server (message:new).
-    socket.on('message:new', (data) => {
-      if (!data || !data.message) return;
-      for (const listener of messages) listener(data.message);
+    connectingSocket.on('message:new', (data) => {
+      if (!data || !data.message || typeof data.message !== 'object') return;
+      publishMessage(data.message);
     });
 
     return new Promise((resolve, reject) => {
-      socket.once('connect', () => resolve());
-      socket.once('connect_error', (error) => {
-        stopConnection();
-        reject(error);
-      });
-      setTimeout(() => {
-        if (!socket || !socket.connected) {
+      const timeout = setTimeout(() => {
+        if (socket === connectingSocket && !connectingSocket.connected) {
           stopConnection();
           reject(new Error('Socket connection timed out'));
         }
       }, 10000);
+
+      connectingSocket.once('connect', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+      connectingSocket.once('connect_error', (error) => {
+        clearTimeout(timeout);
+        if (socket === connectingSocket) stopConnection();
+        reject(error);
+      });
     });
   }
 
@@ -116,8 +197,9 @@ export function createSocketTransport({
       throw new Error('Socket not connected');
     }
 
+    const connectedSocket = socket;
     return new Promise((resolve, reject) => {
-      socket.emit('message:send', {
+      connectedSocket.emit('message:send', {
         uuid: message.uuid,
         recipient_id: message.recipient_id ?? null,
         group_id: message.group_id ?? null,
@@ -128,6 +210,7 @@ export function createSocketTransport({
           reject(new Error(ack?.error?.message || 'Send failed'));
           return;
         }
+        publishMessage(ack.message);
         resolve(ack.message);
       });
     });
@@ -142,13 +225,19 @@ export function createSocketTransport({
       throw new Error('Socket transport is not connected');
     }
 
+    const connectedSocket = socket;
     return new Promise((resolve, reject) => {
-      socket.emit('sync:request', { afterSeq, limit: 100 }, (ack) => {
+      connectedSocket.emit('sync:request', { afterSeq, limit: 100 }, (ack) => {
         if (!ack || !ack.ok) {
           reject(new Error(ack?.error?.message || 'Sync failed'));
           return;
         }
-        resolve(ack.messages || []);
+        if (!Array.isArray(ack.messages)) {
+          reject(new Error('Sync response did not contain a message list'));
+          return;
+        }
+        for (const message of ack.messages) rememberMessage(message);
+        resolve(ack.messages);
       });
     });
   }
