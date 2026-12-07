@@ -7,7 +7,10 @@ import * as metrics from './metrics/metrics.js';
 import * as usersRepo from './db/usersRepo.js';
 import { createGroupsRouter } from './routes/groups.js';
 import { createMetricsRouter } from './routes/metrics.js';
-import { attachSocketIo } from './sockets/index.js';
+import {
+  attachSocketIo,
+  createGroupEvents,
+} from './sockets/index.js';
 
 const app = express();
 
@@ -21,19 +24,18 @@ app.get('/', (_req, res) => {
   res.send('Hello from the server!');
 });
 
+const httpServer = createServer(app);
+const io = attachSocketIo(httpServer);
+const groupEvents = createGroupEvents(io);
+
 app.use('/api', createMetricsRouter({ metrics }));
 
 app.use('/api', createGroupsRouter({
   requireAuth,
   groupsRepo,
   usersRepo,
+  groupEvents,
 }));
-
-
-
-const httpServer = createServer(app);
-
-attachSocketIo(httpServer);
 
 httpServer.listen(config.port, config.host, () => {
   console.log(`Server listening on http://${config.host}:${config.port}`);

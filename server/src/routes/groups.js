@@ -7,7 +7,7 @@ function badRequest(message) {
   };
 }
 
-export function createGroupsRouter({ requireAuth, groupsRepo, usersRepo }) {
+export function createGroupsRouter({ requireAuth, groupsRepo, usersRepo , groupEvents }) {
   if (typeof requireAuth !== 'function') {
     throw new TypeError('requireAuth middleware is required');
   }
@@ -29,7 +29,7 @@ export function createGroupsRouter({ requireAuth, groupsRepo, usersRepo }) {
   const router = Router();
   router.use(requireAuth);
 
-  router.post('/groups', (req, res) => {
+  router.post('/groups', async (req, res) => {
     const name = typeof req.body?.name === 'string'
       ? req.body.name.trim()
       : '';
@@ -75,6 +75,9 @@ export function createGroupsRouter({ requireAuth, groupsRepo, usersRepo }) {
       memberIds,
     );
 
+    await groupEvents.notifyGroupCreated(group);
+
+
     return res.status(201).json({ group });
   });
 
@@ -83,7 +86,7 @@ export function createGroupsRouter({ requireAuth, groupsRepo, usersRepo }) {
     return res.json({ groups });
   });
 
-  router.post('/groups/:id/members', (req, res) => {
+  router.post('/groups/:id/members', async  (req, res) => {
     const groupId = Number(req.params.id);
     const userId = Number(req.body?.user_id);
 
@@ -98,6 +101,8 @@ export function createGroupsRouter({ requireAuth, groupsRepo, usersRepo }) {
     }
 
     const group = groupsRepo.findById(groupId);
+
+
 
     if (!group) {
       return res.status(404).json({
@@ -117,7 +122,16 @@ export function createGroupsRouter({ requireAuth, groupsRepo, usersRepo }) {
       });
     }
 
+    if (typeof groupEvents?.notifyGroupCreated !== 'function') {
+     throw new TypeError('groupEvents.notifyGroupCreated is required');
+    }
+
+    const wasMember = groupsRepo.isMember(groupId, userId);
     const updatedGroup = groupsRepo.addMember(groupId, userId);
+
+    if (!wasMember) {
+      await groupEvents.notifyGroupCreated(updatedGroup);
+    }
 
     return res.status(200).json({
       group: updatedGroup,

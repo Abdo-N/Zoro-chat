@@ -147,3 +147,33 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
 
   return io;
 }
+
+
+export function createGroupEvents(io) {
+  if (typeof io?.in !== 'function' || typeof io?.to !== 'function') {
+    throw new TypeError('A Socket.IO server instance is required');
+  }
+
+  return {
+    async notifyGroupCreated(group) {
+      if (
+        !group
+        || !Number.isSafeInteger(group.id)
+        || !Array.isArray(group.members)
+      ) {
+        throw new TypeError('A valid group with members is required');
+      }
+
+      const groupRoom = `group:${group.id}`;
+
+      await Promise.all(group.members.map((member) => {
+        const userRoom = `user:${member.id}`;
+        return io.in(userRoom).socketsJoin(groupRoom);
+      }));
+
+      for (const member of group.members) {
+        io.to(`user:${member.id}`).emit('group:created', { group });
+      }
+    },
+  };
+}
