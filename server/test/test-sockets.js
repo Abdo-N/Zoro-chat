@@ -93,6 +93,20 @@ function sendSync(socket, payload) {
   });
 }
 
+function sendDeletionSync(socket, payload) {
+  return new Promise((resolve, reject) => {
+    socket.emit('sync:deletions', payload, resolve);
+    setTimeout(() => reject(new Error('sync:deletions ack timed out')), 5000);
+  });
+}
+
+function deleteMessage(socket, seq) {
+  return new Promise((resolve, reject) => {
+    socket.emit('message:delete', { seq }, resolve);
+    setTimeout(() => reject(new Error('message:delete ack timed out')), 5000);
+  });
+}
+
 const results = [];
 async function check(name, fn) {
   try {
@@ -263,6 +277,42 @@ try {
     const badAck = await sendSync(alice, null);
     eq(badAck.ok, false, 'badAck.ok');
     eq(badAck.error.code, 400, 'badAck.error.code');
+  });
+
+  const pollAck = await sendMessage(alice, {
+    uuid: 'group-poll-1',
+    group_id: group1.id,
+    body: 'Which day works?',
+    sent_at: '2026-11-24T20:01:00.000Z',
+    poll: { options: ['Friday', 'Saturday'] },
+  });
+  await check('socket message send creates a poll with shared options', async () => {
+    eq(pollAck.ok, true, 'pollAck.ok');
+    eq(pollAck.message.poll.options.length, 2, 'poll options');
+    eq(pollAck.message.poll.options[0].label, 'Friday', 'first poll option');
+  });
+
+  const aliceDeletion = new Promise((resolve) => alice.once('message:deleted', resolve));
+  const bobDeletion = new Promise((resolve) => bob.once('message:deleted', resolve));
+  const deleteAck = await deleteMessage(alice, directAck.message.seq);
+  const aliceDeletionEvent = await aliceDeletion;
+  const bobDeletionEvent = await bobDeletion;
+
+  await check('sender can delete a message and both users receive a tombstone', async () => {
+    eq(deleteAck.ok, true, 'deleteAck.ok');
+    eq(deleteAck.message.deleted, true, 'deleteAck.message.deleted');
+    eq(deleteAck.message.body, '', 'deleteAck.message.body');
+    eq(aliceDeletionEvent.message.seq, directAck.message.seq, 'sender tombstone seq');
+    eq(bobDeletionEvent.message.seq, directAck.message.seq, 'recipient tombstone seq');
+  });
+
+  await check('recipient can recover missed deletions through sync', async () => {
+    const deletionSync = await sendDeletionSync(bob, { afterId: 0, limit: 100 });
+    eq(deletionSync.ok, true, 'deletionSync.ok');
+    eq(deletionSync.messages.length, 1, 'deletionSync.messages.length');
+    eq(deletionSync.messages[0].seq, directAck.message.seq, 'synced tombstone seq');
+    eq(deletionSync.messages[0].deleted, true, 'synced tombstone deleted');
+    eq(deletionSync.nextCursor, deleteAck.message.deletion_id, 'deletion cursor');
   });
 
   alice.disconnect();

@@ -1,9 +1,7 @@
-// MetricsScreen.jsx: live server dashboard, refreshed every second from GET /api/metrics
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api/http.js';
 
 const REFRESH_MS = 1000;
-const big = { fontSize: '3.5rem', fontWeight: 700, lineHeight: 1.1, margin: 0 }; // large numbers for the projector
 
 export function formatUptime(total) {
   const h = Math.floor(total / 3600);
@@ -23,96 +21,142 @@ export function percent(part, whole) {
 }
 
 export default function MetricsScreen({ onBack }) {
-  const [m, setM] = useState(null);      // latest snapshot from the server
+  const [metrics, setMetrics] = useState(null);
   const [error, setError] = useState('');
-  const busy = useRef(false);            // true while a request is in flight
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const busy = useRef(false);
 
   useEffect(() => {
-    let alive = true;                    // becomes false when the screen closes
+    let active = true;
 
-    async function load() {
-      if (busy.current) return;          // skip this tick if the last request has not finished
+    async function refresh() {
+      if (busy.current) return;
       busy.current = true;
       try {
-        const data = await apiFetch('/api/metrics');
-        if (alive) { setM(data); setError(''); }
+        const snapshot = await apiFetch('/api/metrics');
+        if (active) {
+          setMetrics(snapshot);
+          setUpdatedAt(new Date());
+          setError('');
+        }
       } catch {
-        if (alive) setError('Cannot reach the server. Showing the last values.');
+        if (active) setError('Metrics are temporarily unavailable. Showing the last snapshot.');
       } finally {
         busy.current = false;
       }
     }
 
-    load();                              // first load right away
-    const id = setInterval(load, REFRESH_MS);
-    return () => { alive = false; clearInterval(id); }; // cleanup when the screen closes
+    refresh();
+    const timer = setInterval(refresh, REFRESH_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, []);
 
-  if (!m) {
-    return (
-      <main className="container">
-        <p>{error || 'Loading metrics...'}</p>
-        {onBack && <button onClick={onBack}>Back</button>}
-      </main>
-    );
-  }
-
-  const total = m.messages.total;
   return (
-    <main className="container">
-      <header>
-        <h1>Server metrics</h1>
-        {onBack && <button onClick={onBack}>Back</button>}
+    <main className="metrics-page">
+      <header className="metrics-header">
+        <div>
+          <p className="metrics-eyebrow">LIVE OVERVIEW</p>
+          <h1>Server metrics</h1>
+          <p className="metrics-subtitle">
+            Real-time health and traffic for your messaging server.
+            {updatedAt && ` Updated ${updatedAt.toLocaleTimeString()}`}
+          </p>
+        </div>
+        <button className="metrics-back" type="button" onClick={onBack} aria-label="Back to chats" title="Back to chats">
+          ←
+        </button>
       </header>
-      {error && <mark>{error}</mark>}
 
-      <section className="grid">
-        <article>
-          <header>Connected sockets</header>
-          <p style={big}>{m.active_connections}</p>
-        </article>
-        <article>
-          <header>Messages per second</header>
-          <p style={big}>{m.messages_per_sec.toFixed(1)}</p>
-        </article>
-        <article>
-          <header>Uptime</header>
-          <p style={big}>{formatUptime(m.uptime_s)}</p>
-        </article>
-      </section>
+      {error && <p className="metrics-alert" role="status">{error}</p>}
+      {!metrics ? (
+        <div className="metrics-loading" role="status">Connecting to the metrics endpoint…</div>
+      ) : (
+        <>
+          <section className="metrics-kpis" aria-label="Key metrics">
+            <article className="metrics-card">
+              <span className="metrics-card-label">Connected sockets</span>
+              <strong>{metrics.active_connections}</strong>
+              <span className="metrics-card-note">{metrics.online_users.length} online users</span>
+            </article>
+            <article className="metrics-card">
+              <span className="metrics-card-label">Message throughput</span>
+              <strong>{metrics.messages_per_sec.toFixed(1)}<small> / sec</small></strong>
+              <span className="metrics-card-note">{metrics.messages.total} messages stored</span>
+            </article>
+            <article className="metrics-card">
+              <span className="metrics-card-label">REST requests</span>
+              <strong>{metrics.rest_requests_per_sec.toFixed(1)}<small> / sec</small></strong>
+              <span className="metrics-card-note">Rolling 10-second rate</span>
+            </article>
+            <article className="metrics-card">
+              <span className="metrics-card-label">Server uptime</span>
+              <strong className="metrics-uptime">{formatUptime(metrics.uptime_s)}</strong>
+              <span className="metrics-card-note">Since the last server start</span>
+            </article>
+          </section>
 
-      <article>
-        <header>Messages by protocol</header>
-        <table>
-          <thead>
-            <tr><th>Protocol</th><th>Messages</th><th>Share</th></tr>
-          </thead>
-          <tbody>
-            <tr><td>socket.io</td><td>{m.messages.socket}</td><td>{percent(m.messages.socket, total)}%</td></tr>
-            <tr><td>REST</td><td>{m.messages.rest}</td><td>{percent(m.messages.rest, total)}%</td></tr>
-            <tr><th>Total</th><th>{total}</th><th></th></tr>
-          </tbody>
-        </table>
-        <progress value={m.messages.socket} max={total || 1} />
-      </article>
+          <section className="metrics-panels">
+            <article className="metrics-panel metrics-protocol">
+              <div className="metrics-panel-heading">
+                <div>
+                  <h2>Messages by protocol</h2>
+                  <p>Share of messages stored since startup</p>
+                </div>
+                <strong>{metrics.messages.total.toLocaleString()}<span> total</span></strong>
+              </div>
+              <div className="protocol-row">
+                <div className="protocol-label"><span className="protocol-dot socket" /> Socket.IO <strong>{metrics.messages.socket.toLocaleString()}</strong></div>
+                <div className="protocol-track"><span className="protocol-fill socket" style={{ width: `${percent(metrics.messages.socket, metrics.messages.total)}%` }} /></div>
+                <span className="protocol-share">{percent(metrics.messages.socket, metrics.messages.total)}%</span>
+              </div>
+              <div className="protocol-row">
+                <div className="protocol-label"><span className="protocol-dot rest" /> REST <strong>{metrics.messages.rest.toLocaleString()}</strong></div>
+                <div className="protocol-track"><span className="protocol-fill rest" style={{ width: `${percent(metrics.messages.rest, metrics.messages.total)}%` }} /></div>
+                <span className="protocol-share">{percent(metrics.messages.rest, metrics.messages.total)}%</span>
+              </div>
+            </article>
 
-      <article>
-        <header>REST traffic</header>
-        <table>
-          <tbody>
-            <tr><td>Requests per second</td><td>{m.rest_requests_per_sec.toFixed(1)}</td></tr>
-            <tr><td>Bytes received</td><td>{formatBytes(m.rest_bytes.in)}</td></tr>
-            <tr><td>Bytes sent</td><td>{formatBytes(m.rest_bytes.out)}</td></tr>
-          </tbody>
-        </table>
-      </article>
+            <article className="metrics-panel metrics-traffic">
+              <div className="metrics-panel-heading">
+                <div>
+                  <h2>REST traffic</h2>
+                  <p>Traffic measured since startup</p>
+                </div>
+              </div>
+              <div className="traffic-stats">
+                <div><span>Data received</span><strong>{formatBytes(metrics.rest_bytes.in)}</strong></div>
+                <div><span>Data sent</span><strong>{formatBytes(metrics.rest_bytes.out)}</strong></div>
+              </div>
+            </article>
+          </section>
 
-      <article>
-        <header>Online users ({m.online_users.length})</header>
-        {m.online_users.length === 0
-          ? <p>Nobody is online.</p>
-          : <ul>{m.online_users.map(u => <li key={u.id}>{u.username}</li>)}</ul>}
-      </article>
+          <section className="metrics-panel metrics-online">
+            <div className="metrics-panel-heading">
+              <div>
+                <h2>Online users</h2>
+                <p>Accounts with at least one active Socket.IO connection</p>
+              </div>
+              <strong>{metrics.online_users.length}</strong>
+            </div>
+            {metrics.online_users.length === 0 ? (
+              <p className="metrics-empty">No users are online right now.</p>
+            ) : (
+              <ul className="metrics-user-list">
+                {metrics.online_users.map((user) => (
+                  <li key={user.id}>
+                    <span className="metrics-user-avatar">{user.username.charAt(0).toUpperCase()}</span>
+                    <span>{user.username}</span>
+                    <span className="metrics-online-dot" aria-label="Online" />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
     </main>
   );
 }

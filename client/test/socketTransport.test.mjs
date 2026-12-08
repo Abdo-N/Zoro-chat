@@ -2,15 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createSocketTransport,
+  LAST_DELETION_STORAGE_PREFIX,
   LAST_SEQ_STORAGE_PREFIX,
 } from '../src/api/socketTransport.js';
 
 class FakeSocket {
-  constructor(syncResponses) {
+  constructor(syncResponses, deletionResponses = []) {
     this.handlers = new Map();
     this.onceHandlers = new Map();
     this.emitted = [];
     this.syncResponses = syncResponses;
+    this.deletionResponses = deletionResponses;
     this.connected = false;
     this.disconnectCalls = 0;
     this.io = {
@@ -38,6 +40,12 @@ class FakeSocket {
     this.emitted.push({ event, payload });
     if (event === 'sync:request') {
       callback({ ok: true, messages: this.syncResponses.shift() ?? [] });
+    } else if (event === 'sync:deletions') {
+      callback(this.deletionResponses.shift() ?? {
+        ok: true,
+        messages: [],
+        nextCursor: payload.afterId,
+      });
     } else if (event === 'message:send') {
       callback({ ok: true, message: { ...payload, seq: 20 } });
     }
@@ -84,14 +92,23 @@ test('socket transport authenticates and syncs from the saved cursor on every co
   t.after(browser.restore);
   const userId = 42;
   const cursorKey = `${LAST_SEQ_STORAGE_PREFIX}${userId}`;
+  const deletionCursorKey = `${LAST_DELETION_STORAGE_PREFIX}${userId}`;
   browser.values.set(cursorKey, '10');
+  browser.values.set(deletionCursorKey, '4');
   const encodedPayload = Buffer
     .from(JSON.stringify({ id: userId, username: 'sameh' }))
     .toString('base64url');
   const token = `header.${encodedPayload}.signature`;
   const socket = new FakeSocket([[
     { uuid: 'synced-message', seq: 11 },
-  ], []]);
+  ], []], [
+    {
+      ok: true,
+      messages: [{ uuid: 'deleted-message', seq: 8, deleted: true, deletion_id: 6 }],
+      nextCursor: 6,
+    },
+    { ok: true, messages: [], nextCursor: 6 },
+  ]);
   const transport = createSocketTransport({
     outbox: { all: () => [], remove: () => {} },
     ioFactory: (url, options) => {
@@ -115,8 +132,12 @@ test('socket transport authenticates and syncs from the saved cursor on every co
     event: 'sync:request',
     payload: { afterSeq: 10, limit: 100 },
   });
-  assert.deepEqual(received, [{ uuid: 'synced-message', seq: 11 }]);
+  assert.deepEqual(received, [
+    { uuid: 'synced-message', seq: 11 },
+    { uuid: 'deleted-message', seq: 8, deleted: true, deletion_id: 6 },
+  ]);
   assert.equal(browser.values.get(cursorKey), '11');
+  assert.equal(browser.values.get(deletionCursorKey), '6');
 
   const attachment = {
     mimeType: 'image/gif',
@@ -130,7 +151,31 @@ test('socket transport authenticates and syncs from the saved cursor on every co
     sent_at: '2026-12-08T00:00:00.000Z',
     attachment,
   });
-  assert.deepEqual(socket.emitted[1].payload.attachment, attachment);
+  assert.deepEqual(
+    socket.emitted.find(({ event }) => event === 'message:send').payload.attachment,
+    attachment,
+  );
+  const poll = { options: ['Friday', 'Saturday'] };
+  await transport.send({
+    uuid: 'poll-send',
+    recipient_id: 8,
+    body: 'Which day?',
+    sent_at: '2026-12-08T00:00:00.000Z',
+    poll,
+  });
+  assert.deepEqual(
+    socket.emitted.filter(({ event }) => event === 'message:send').at(-1).payload.poll,
+    poll,
+  );
+  socket.trigger('message:updated', {
+    message: { uuid: 'poll-send', seq: 20, poll, pinned: { pinned_by: userId } },
+  });
+  assert.deepEqual(received.at(-1), {
+    uuid: 'poll-send',
+    seq: 20,
+    poll,
+    pinned: { pinned_by: userId },
+  });
 
   socket.connected = false;
   socket.trigger('disconnect', 'transport close');
@@ -139,7 +184,7 @@ test('socket transport authenticates and syncs from the saved cursor on every co
   socket.trigger('connect');
   await new Promise(resolve => setImmediate(resolve));
 
-  assert.deepEqual(socket.emitted[2], {
+  assert.deepEqual(socket.emitted.filter(({ event }) => event === 'sync:request').at(-1), {
     event: 'sync:request',
     payload: { afterSeq: 20, limit: 100 },
   });

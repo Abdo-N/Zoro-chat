@@ -12,6 +12,13 @@ test('history path loads the latest direct-message page', () => {
   );
 });
 
+test('history path allows a smaller page for conversation previews', () => {
+  assert.equal(
+    conversationHistoryPath({ type: 'group', id: 8 }, undefined, 1),
+    '/history?limit=1&group=8',
+  );
+});
+
 test('history path paginates older group messages by sequence', () => {
   assert.equal(
     conversationHistoryPath({ type: 'group', id: 8 }, 120),
