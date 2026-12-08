@@ -4,6 +4,8 @@
 // This is Abdo's slice: addMessage() dedupes by uuid and sorts by seq,
 // so no message is ever shown twice and order is deterministic.
 import { createSocketTransport } from '../api/socketTransport.js';
+import { createRestTransport } from '../api/restTransport.js';
+import { createTransportManager } from '../api/transportManager.js';
 import { add as outboxAdd, remove as outboxRemove, all as outboxAll } from '../api/outbox.js';
 import {
   clearedThroughFor,
@@ -16,22 +18,24 @@ import {
 // same laptop server that serves the socket.io endpoint on port 3000.
 const API_BASE = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
 
-const transport = createSocketTransport({
-  outbox: { all: outboxAll, remove: outboxRemove },
-});
-
-// lastSeq is the catch-up cursor: on every connect we ask the server for
-// messages with seq > lastSeq, so we never re-fetch what we already have.
 let state = {
   user: null,
   messages: [],
   status: 'offline',
+  protocol: 'socket.io',
   selectedConversation: null, // { type: 'user' | 'group', id }
   lastSeq: 0,
   token: null,
 };
 
 const listeners = new Set();
+const outbox = { add: outboxAdd, all: outboxAll, remove: outboxRemove };
+const socketTransport = createSocketTransport({ outbox });
+const restTransport = createRestTransport({
+  outbox,
+  getLastSeq: () => state.lastSeq,
+});
+export const transport = createTransportManager({ socketTransport, restTransport });
 
 export function getState() {
   return state;
@@ -126,7 +130,6 @@ export async function login(username, password) {
     method: 'POST',
     body: { username, password },
   });
-
   const token = result.token;
   const user = result.user;
 
@@ -143,6 +146,16 @@ export async function logout() {
 
 export function selectConversation(conversation) {
   setState({ selectedConversation: conversation });
+}
+
+export function onGroupCreated(callback) {
+  return transport.onGroupCreated(callback);
+}
+
+export async function selectTransportProtocol(protocol) {
+  const switching = transport.selectProtocol(protocol);
+  setState({ protocol: transport.protocol });
+  await switching;
 }
 
 export function clearConversationForCurrentDevice(conversation) {
@@ -224,5 +237,3 @@ transport.onStatus((status) => {
     outboxResending = false;
   }
 });
-
-export { transport };

@@ -41,6 +41,23 @@
   gap: 0.5rem;
 }
 
+.transport-selector {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.transport-selector select {
+  width: auto;
+  min-height: 2.5rem;
+  margin: 0;
+  padding: 0.35rem 1.75rem 0.35rem 0.5rem;
+  font-size: 0.85rem;
+}
+
 .chat-actions > button,
 .chat-options summary {
   width: auto;
@@ -312,12 +329,19 @@
 
 .navbar {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   justify-content: space-between;
   align-items: center;
   padding: 0.5rem 1rem;
   border-bottom: 1px solid #ddd;
   background: #f8f9fa;
   margin-bottom: 1rem;
+}
+
+.navbar .button {
+  width: auto;
+  margin: 0;
 }
 
 .connection-status {

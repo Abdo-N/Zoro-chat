@@ -174,3 +174,30 @@ test('a temporary initial connection error keeps the socket available to reconne
   assert.ok(socket.emitted.some(({ event }) => event === 'sync:request'));
   transport.disconnect();
 });
+
+test('socket transport forwards group-created events to subscribers', async (t) => {
+  const browser = installWindow();
+  t.after(browser.restore);
+  const encodedPayload = Buffer
+    .from(JSON.stringify({ id: 9, username: 'sameh' }))
+    .toString('base64url');
+  const token = `header.${encodedPayload}.signature`;
+  const socket = new FakeSocket([[]]);
+  const transport = createSocketTransport({
+    outbox: { all: () => [], remove: () => {} },
+    ioFactory: () => socket,
+  });
+  const received = [];
+  const unsubscribe = transport.onGroupCreated((group) => received.push(group));
+
+  const connecting = transport.connect(token);
+  socket.connected = true;
+  socket.trigger('connect');
+  await connecting;
+  socket.trigger('group:created', { group: { id: 17, name: 'Project team' } });
+  unsubscribe();
+  socket.trigger('group:created', { group: { id: 18, name: 'Other team' } });
+
+  assert.deepEqual(received, [{ id: 17, name: 'Project team' }]);
+  transport.disconnect();
+});

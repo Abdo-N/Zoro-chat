@@ -12,8 +12,8 @@ import { performance } from 'node:perf_hooks';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mean, percentile, round, toCsv } from './common.js';
 
-const requireFromServer = createRequire(new URL('../server/package.json', import.meta.url));
-const { io } = requireFromServer('socket.io-client');
+const requireFromClient = createRequire(new URL('../client/package.json', import.meta.url));
+const { io } = requireFromClient('socket.io-client');
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3000';
 const SIZES = parsePositiveIntegers(process.env.CLIENT_COUNTS || '5,10,25,50,100', 'CLIENT_COUNTS');
@@ -221,14 +221,16 @@ function summarizeRun(protocol, size, run, state, serverCpuPercent) {
   };
 }
 
-function scheduleSends(clients, deadline, sendOne, state) {
+function scheduleSends(clients, durationMs, sendOne, state) {
   const timers = new Set();
   const start = performance.now();
+  const deadline = start + durationMs;
+  const sendsPerClient = durationMs / SEND_INTERVAL_MS;
 
   for (const [index, client] of clients.entries()) {
     let tick = 0;
     const sendTick = () => {
-      if (performance.now() >= deadline) return;
+      if (tick >= sendsPerClient || performance.now() >= deadline) return;
       const target = clients[(index + 1) % clients.length];
       const uuid = randomUUID();
       state.sent += 1;
@@ -249,9 +251,12 @@ function scheduleSends(clients, deadline, sendOne, state) {
     sendTick();
   }
 
-  return () => {
-    for (const timer of timers) clearTimeout(timer);
-    timers.clear();
+  return {
+    deadline,
+    stop() {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+    },
   };
 }
 
@@ -269,8 +274,7 @@ async function runSocketScenario(users, size, run, port) {
 
   const cpu = serverCpuSampler(port);
   cpu.start();
-  const deadline = performance.now() + DURATION_SECONDS * 1000;
-  const stopScheduling = scheduleSends(clients, deadline, (client, target, uuid) => (
+  const schedule = scheduleSends(clients, DURATION_SECONDS * 1000, (client, target, uuid) => (
     new Promise((resolveSend, rejectSend) => {
       const timer = setTimeout(() => rejectSend(new Error('Socket ack timed out')), ACK_TIMEOUT_MS);
       client.socket.emit('message:send', {
@@ -288,7 +292,7 @@ async function runSocketScenario(users, size, run, port) {
   ), state);
 
   await sleep(DURATION_SECONDS * 1000 + DRAIN_MS);
-  stopScheduling();
+  schedule.stop();
   const serverCpuPercent = cpu.stop();
   clients.forEach(({ socket }) => socket.disconnect());
   return summarizeRun('socket.io', size, run, state, serverCpuPercent);
@@ -298,10 +302,9 @@ async function runRestScenario(users, size, run, port) {
   const state = newRunState();
   const clients = users.map((user) => ({ user, lastSeq: 0, polling: false }));
   let accepting = true;
+  let drainEndsAt = Number.POSITIVE_INFINITY;
   const pollTimers = new Set();
   const requests = new Set();
-  const loadEndsAt = performance.now() + DURATION_SECONDS * 1000;
-  const drainEndsAt = loadEndsAt + DRAIN_MS;
   const cpu = serverCpuSampler(port);
 
   const pollClient = (client) => {
@@ -338,7 +341,7 @@ async function runRestScenario(users, size, run, port) {
 
   cpu.start();
   clients.forEach(pollClient);
-  const stopScheduling = scheduleSends(clients, loadEndsAt, (client, target, uuid) => {
+  const schedule = scheduleSends(clients, DURATION_SECONDS * 1000, (client, target, uuid) => {
     const operation = request('/api/messages', {
       method: 'POST',
       token: client.user.token,
@@ -358,10 +361,11 @@ async function runRestScenario(users, size, run, port) {
     operation.finally(() => requests.delete(operation)).catch(() => {});
     return operation;
   }, state);
+  drainEndsAt = schedule.deadline + DRAIN_MS;
 
   await sleep(DURATION_SECONDS * 1000 + DRAIN_MS);
   accepting = false;
-  stopScheduling();
+  schedule.stop();
   for (const timer of pollTimers) clearTimeout(timer);
   await Promise.allSettled([...requests]);
   const serverCpuPercent = cpu.stop();

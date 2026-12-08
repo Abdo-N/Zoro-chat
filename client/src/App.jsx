@@ -1,15 +1,16 @@
 // App.jsx: root component with screen navigation.
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { getState, subscribe } from './state/store.jsx';
 import { useAuth } from './state/AuthContext.jsx';
 import AuthScreen from './screens/AuthScreen.jsx';
 import ListScreen from './screens/ListScreen.jsx';
 import ChatScreen from './screens/ChatScreen.jsx';
+import MetricsScreen from './screens/MetricsScreen.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 
 export default function App() {
   const [state, setLocalState] = useState(getState());
-  const messagesEnd = useRef(null);
+  const [showMetrics, setShowMetrics] = useState(false);
   const { logout } = useAuth();
 
   useEffect(() => {
@@ -18,10 +19,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    messagesEnd.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [state.messages]);
+    if (!state.user) setShowMetrics(false);
+  }, [state.user]);
 
-  const screen = state.user ? (state.selectedConversation ? 'chat' : 'list') : 'auth';
+  const screen = state.user
+    ? (showMetrics ? 'metrics' : state.selectedConversation ? 'chat' : 'list')
+    : 'auth';
+
+  if (screen === 'metrics') {
+    return <MetricsScreen onBack={() => setShowMetrics(false)} />;
+  }
 
   return (
     <main className="container">
@@ -29,6 +36,7 @@ export default function App() {
       {state.user && (
         <div className="navbar">
           <span>{state.user.username}</span>
+          <button className="button" onClick={() => setShowMetrics(true)}>Server metrics</button>
           <button className="button" onClick={logout}>Logout</button>
         </div>
       )}
@@ -48,7 +56,6 @@ export default function App() {
           <ChatScreen />
         </ErrorBoundary>
       )}
-      <div ref={messagesEnd} />
     </main>
   );
 }

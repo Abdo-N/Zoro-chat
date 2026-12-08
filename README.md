@@ -202,6 +202,43 @@ node loadtest\history.js
 
 The tests write their CSV output under `loadtest\results\`.
 
+## Sameh: Authentication and client architecture
+
+- `server/src/auth/index.js` hashes passwords with bcryptjs cost 10, signs seven-day JWTs from `JWT_SECRET`, and verifies bearer tokens for REST and Socket.IO.
+- `server/src/routes/auth.js` validates usernames (3–20 letters, digits, or underscores) and passwords (at least 6 characters), provides registration/login and an authenticated user list, and never returns password hashes. Duplicate usernames return 409; unknown users and wrong passwords share the same 401 response.
+- `client/src/state/AuthContext.jsx` restores the saved user/token from localStorage. `client/src/api/http.js` adds bearer tokens and clears expired sessions on 401.
+- `client/src/App.jsx` switches between authentication, conversation list, chat, and the server metrics dashboard. Signed-in navigation provides access to metrics.
+- `client/src/api/transportManager.js` exposes the same send/receive interface for Socket.IO and REST polling. The chat transport selector lets the demo switch protocols without changing chat state or message format.
+- `client/src/screens/ChatScreen.jsx` loads the latest 50 direct or group messages from `/api/history` and offers older pages. Live events continue to arrive while history is being loaded; UUID-based deduplication prevents repeated bubbles.
+- Group creation updates the local list and the Socket.IO `group:created` event updates other connected members without a page reload.
+- Message sync is automatic on every Socket.IO connection/reconnection; it is catch-up recovery for missed messages, not a required manual refresh.
+
+## Sameh: Scalability test
+
+`loadtest/scalability.js` simulates 5, 10, 25, 50, and 100 clients sending one direct message per second for 30 seconds, for both Socket.IO and REST polling, with three runs per setting. It records per-run messages sent/received, loss, errors, duplicates, mean and p95 delivery latency, and server-process CPU in `loadtest/results/scalability-full.csv`.
+
+Measured run on the development laptop (13th Gen Intel Core i7-13620H, Linux), with the server on localhost port 3100 and an isolated in-memory SQLite database. This is a local synthetic-client result, **not** a phone/hotspot measurement; repeat on the shared hotspot before presenting it as network performance. Clients are simulated in one process, and the REST send/poll cadence is synchronized, so REST latency is sensitive to that local timing phase. Each run had zero errors, losses, or duplicates.
+
+| Protocol | Clients | Sent/received per run | Mean latency (ms) | Mean p95 latency (ms) | Server CPU (%) |
+|---|---:|---:|---:|---:|---:|
+| Socket.IO | 5 | 150 / 150 | 1.148 | 2.058 | 0.174 |
+| Socket.IO | 10 | 300 / 300 | 0.644 | 1.143 | 0.106 |
+| Socket.IO | 25 | 750 / 750 | 1.013 | 1.907 | 0.184 |
+| Socket.IO | 50 | 1,500 / 1,500 | 1.443 | 2.612 | 0.300 |
+| Socket.IO | 100 | 3,000 / 3,000 | 2.554 | 4.741 | 0.512 |
+| REST | 5 | 150 / 150 | 50.770 | 33.290 | 0.387 |
+| REST | 10 | 300 / 300 | 54.291 | 36.296 | 0.638 |
+| REST | 25 | 750 / 750 | 66.466 | 59.798 | 1.352 |
+| REST | 50 | 1,500 / 1,500 | 83.685 | 93.320 | 2.464 |
+| REST | 100 | 3,000 / 3,000 | 138.693 | 195.617 | 4.618 |
+
+Run the full benchmark with the server already running:
+
+```bash
+node loadtest/scalability.js
+```
+
+Set `BASE_URL`, `CLIENT_COUNTS`, `DURATION_SECONDS`, `REPEATS`, or `RESULTS_FILE` to select a test server, run a short smoke test, or write results elsewhere. The CPU sampler requires Linux `/proc` and `ss`; set `SERVER_PID` if it cannot identify the server process automatically.
 
 
 

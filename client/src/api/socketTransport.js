@@ -37,6 +37,7 @@ export function createSocketTransport({
   let cursorUserId = null;
   let lastSeq = 0;
   const messages = new Set();
+  const groups = new Set();
   const statuses = new Set();
   const errors = new Set();
 
@@ -158,8 +159,20 @@ export function createSocketTransport({
 
     // Incoming live message from the server (message:new).
     connectingSocket.on('message:new', (data) => {
-      if (!data || !data.message || typeof data.message !== 'object') return;
+      if (
+        !active
+        || socket !== connectingSocket
+        || !data?.message
+        || typeof data.message !== 'object'
+      ) return;
       publishMessage(data.message);
+    });
+
+    connectingSocket.on('group:created', (data) => {
+      if (!active || socket !== connectingSocket || !data?.group || typeof data.group !== 'object') {
+        return;
+      }
+      for (const listener of groups) listener(data.group);
     });
 
     return new Promise((resolve, reject) => {
@@ -252,6 +265,11 @@ export function createSocketTransport({
       if (typeof callback !== 'function') throw new TypeError('callback must be a function');
       messages.add(callback);
       return () => messages.delete(callback);
+    },
+    onGroupCreated(callback) {
+      if (typeof callback !== 'function') throw new TypeError('callback must be a function');
+      groups.add(callback);
+      return () => groups.delete(callback);
     },
     onStatus(callback) {
       if (typeof callback !== 'function') throw new TypeError('callback must be a function');

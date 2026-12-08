@@ -4,6 +4,7 @@ import {
   createGroup,
   listGroups,
   listUsers,
+  onGroupCreated,
   selectConversation,
 } from '../state/store.jsx';
 
@@ -19,11 +20,25 @@ export default function ListScreen() {
 
   useEffect(() => {
     let active = true;
+    const unsubscribeGroupCreated = onGroupCreated((group) => {
+      setGroups((currentGroups) => (
+        currentGroups.some((current) => current.id === group.id)
+          ? currentGroups
+          : [...currentGroups, group]
+      ));
+    });
+
     Promise.all([listUsers(), listGroups()])
       .then(([availableUsers, userGroups]) => {
         if (!active) return;
         setUsers(availableUsers);
-        setGroups(userGroups);
+        setGroups((currentGroups) => {
+          const merged = new Map(userGroups.map((group) => [group.id, group]));
+          for (const group of currentGroups) {
+            if (!merged.has(group.id)) merged.set(group.id, group);
+          }
+          return [...merged.values()];
+        });
       })
       .catch((err) => {
         if (active) setError(err.message || 'Could not load users and groups');
@@ -34,6 +49,7 @@ export default function ListScreen() {
 
     return () => {
       active = false;
+      unsubscribeGroupCreated();
     };
   }, []);
 
@@ -53,7 +69,11 @@ export default function ListScreen() {
 
     try {
       const group = await createGroup(groupName.trim(), selectedMemberIds);
-      setGroups((currentGroups) => [...currentGroups, group]);
+      setGroups((currentGroups) => (
+        currentGroups.some((current) => current.id === group.id)
+          ? currentGroups
+          : [...currentGroups, group]
+      ));
       setGroupName('');
       setSelectedMemberIds([]);
       setSuccess(`"${group.name}" was created successfully.`);
@@ -69,18 +89,24 @@ export default function ListScreen() {
       <h2>Conversations</h2>
       <section>
         <h3>Direct messages</h3>
-        <ul>
-          {users.map((user) => (
-            <li key={user.id}>
-              <button
-                className="button"
-                onClick={() => selectConversation({ type: 'user', id: user.id })}
-              >
-                {user.username}
-              </button>
-            </li>
-          ))}
-        </ul>
+        {isLoading ? (
+          <p>Loading users...</p>
+        ) : users.length === 0 ? (
+          <p>No other users are registered yet.</p>
+        ) : (
+          <ul>
+            {users.map((user) => (
+              <li key={user.id}>
+                <button
+                  className="button"
+                  onClick={() => selectConversation({ type: 'user', id: user.id })}
+                >
+                  {user.username}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       <section>
         <h3>Create a group</h3>
