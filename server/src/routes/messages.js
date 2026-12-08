@@ -59,6 +59,7 @@ export function createMessagesRouter({ requireAuth, messageService, messagesRepo
       group_id: body.group_id ?? null,
       body: body.body,
       sent_at: body.sent_at,
+      attachment: body.attachment ?? null,
     };
     const result = await messageService.sendMessage(req.user.id, payload);
     res.status(result.created ? 201 : 200).json({ message: result.message });

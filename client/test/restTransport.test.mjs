@@ -74,13 +74,15 @@ test('connect resends queued messages with their UUIDs and syncs from lastSeq', 
 
 test('send returns the stored message, and failed requests reject and report errors', async (t) => {
   const failures = [];
+  let postedPayload;
   const transport = createRestTransport({
     outbox: { all: async () => [], remove: async () => {} },
     fetchImpl: async (_url, options) => {
       if (options.method === 'POST') {
         const body = JSON.parse(options.body);
-        if (body.uuid === 'send-uuid') {
-          return jsonResponse({ message: { uuid: 'send-uuid', seq: 8 } }, 200);
+        postedPayload = body;
+        if (body.uuid === 'send-uuid' || body.uuid === 'attachment-uuid') {
+          return jsonResponse({ message: { uuid: body.uuid, seq: 8 } }, 200);
         }
         return jsonResponse({ error: 'unavailable' }, 503);
       }
@@ -93,6 +95,17 @@ test('send returns the stored message, and failed requests reject and report err
 
   const ack = await transport.send({ uuid: 'send-uuid', body: 'hello' });
   assert.deepEqual(ack, { uuid: 'send-uuid', seq: 8 });
+  const attachment = {
+    mimeType: 'image/gif',
+    fileName: 'wave.gif',
+    data: 'R0lG',
+  };
+  await transport.send({
+    uuid: 'attachment-uuid',
+    body: '',
+    attachment,
+  });
+  assert.deepEqual(postedPayload.attachment, attachment);
   await assert.rejects(transport.send({ uuid: 'failed-uuid', body: 'hello' }), /unavailable/);
   assert.equal(failures.length, 1);
 });

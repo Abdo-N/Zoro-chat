@@ -103,6 +103,7 @@ export function createRestTransport({
       group_id: message.group_id ?? null,
       body: message.body,
       sent_at: message.sent_at,
+      ...(message.attachment ? { attachment: message.attachment } : {}),
     };
     const sending = request('/api/messages', { method: 'POST', body: payload })
       .then((result) => {

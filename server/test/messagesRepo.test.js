@@ -42,6 +42,39 @@ function insertMessage({ uuid, sender_id, recipient_id = null, group_id = null, 
   }).message;
 }
 
+test('message retries preserve a persisted GIF attachment', () => {
+  resetDatabase();
+  const { alice, bob } = seedUsers();
+  const attachment = {
+    mimeType: 'image/gif',
+    fileName: 'wave.gif',
+    data: Buffer.from('GIF89a').toString('base64'),
+  };
+  const message = messagesRepo.insertIfNew({
+    uuid: 'gif-message',
+    sender_id: alice,
+    recipient_id: bob,
+    group_id: null,
+    body: '',
+    sent_at: '2026-11-24T20:00:00.000Z',
+    attachment,
+  });
+  const retry = messagesRepo.insertIfNew({
+    uuid: 'gif-message',
+    sender_id: alice,
+    recipient_id: bob,
+    group_id: null,
+    body: '',
+    sent_at: '2026-11-24T20:00:01.000Z',
+  });
+
+  assert.equal(message.created, true);
+  assert.equal(retry.created, false);
+  assert.deepEqual(message.message.attachment, attachment);
+  assert.deepEqual(retry.message.attachment, attachment);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM message_attachments').get().count, 1);
+});
+
 test('message UUID retries return the original row without creating a duplicate', () => {
   resetDatabase();
   const { alice, bob } = seedUsers();

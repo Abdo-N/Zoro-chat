@@ -7,6 +7,9 @@ import * as metrics from './metrics/metrics.js';
 import * as usersRepo from './db/usersRepo.js';
 import { createGroupsRouter } from './routes/groups.js';
 import { createMetricsRouter } from './routes/metrics.js';
+import { createMessagesRouter } from './routes/messages.js';
+import * as messagesRepo from './db/messagesRepo.js';
+import * as messageService from './services/messageService.js';
 import {
   attachSocketIo,
   createGroupEvents,
@@ -15,7 +18,7 @@ import { createAuthRouter } from './routes/auth.js';
 
 const app = express();
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok' });
@@ -31,6 +34,14 @@ const groupEvents = createGroupEvents(io);
 
 app.use('/api', createMetricsRouter({ metrics }));
 app.use('/api', createAuthRouter({ usersRepo, requireAuth }));
+app.use('/api', createMessagesRouter({
+  requireAuth,
+  messageService,
+  messagesRepo,
+  usersRepo,
+  groupsRepo,
+  metrics,
+}));
 app.use('/api', createGroupsRouter({
   requireAuth,
   groupsRepo,

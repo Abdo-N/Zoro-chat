@@ -205,6 +205,7 @@ export function createSocketTransport({
         group_id: message.group_id ?? null,
         body: message.body,
         sent_at: message.sent_at,
+        attachment: message.attachment ?? null,
       }, (ack) => {
         if (!ack || !ack.ok) {
           reject(new Error(ack?.error?.message || 'Send failed'));

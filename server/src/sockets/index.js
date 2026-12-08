@@ -13,6 +13,7 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
       methods: ['GET', 'POST'],
       credentials: true,
     },
+    maxHttpBufferSize: 1_000_000,
     allowEIO3: true,
   });
 
@@ -71,13 +72,14 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
           throw new ServiceError(400, 'message:send requires a JSON payload');
         }
 
-        const { uuid, recipient_id, group_id, body, sent_at } = payload;
+        const { uuid, recipient_id, group_id, body, sent_at, attachment } = payload;
         const result = await sendMessage(currentUser.id, {
           uuid,
           recipient_id,
           group_id,
           body,
           sent_at,
+          attachment,
         });
 
         const { message, created } = result;

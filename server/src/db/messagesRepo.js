@@ -11,9 +11,13 @@ const messageSelect = `
     m.group_id,
     m.body,
     m.sent_at,
-    m.created_at
+    m.created_at,
+    a.mime_type AS attachment_mime_type,
+    a.file_name AS attachment_file_name,
+    a.data AS attachment_data
   FROM messages AS m
   JOIN users AS u ON u.id = m.sender_id
+  LEFT JOIN message_attachments AS a ON a.message_seq = m.seq
 `;
 
 const insertStatement = db.prepare(`
@@ -25,6 +29,58 @@ const insertStatement = db.prepare(`
 `);
 
 const byUuidStatement = db.prepare(`${messageSelect} WHERE m.uuid = ?`);
+const insertAttachmentStatement = db.prepare(`
+  INSERT INTO message_attachments (message_seq, mime_type, file_name, data)
+  VALUES (?, ?, ?, ?)
+`);
+
+function publicMessage(row) {
+  if (!row) return null;
+
+  const {
+    attachment_mime_type: mimeType,
+    attachment_file_name: fileName,
+    attachment_data: data,
+    ...message
+  } = row;
+
+  if (mimeType && fileName && data) {
+    message.attachment = {
+      mimeType,
+      fileName,
+      data: Buffer.from(data).toString('base64'),
+    };
+  }
+
+  return message;
+}
+
+const insertIfNewTransaction = db.transaction((row) => {
+  const result = insertStatement.run({
+    uuid: row.uuid,
+    sender_id: row.sender_id,
+    recipient_id: row.recipient_id ?? null,
+    group_id: row.group_id ?? null,
+    body: row.body,
+    sent_at: row.sent_at,
+  });
+  const message = byUuidStatement.get(row.uuid);
+
+  if (!message) {
+    throw new Error('Message insert did not produce a readable row');
+  }
+
+  if (result.changes === 1 && row.attachment) {
+    insertAttachmentStatement.run(
+      message.seq,
+      row.attachment.mimeType,
+      row.attachment.fileName,
+      Buffer.from(row.attachment.data, 'base64'),
+    );
+  }
+
+  return { message: publicMessage(byUuidStatement.get(row.uuid)), created: result.changes === 1 };
+});
 
 function boundedLimit(value, fallback, maximum) {
   if (value === undefined || value === null) return fallback;
@@ -44,21 +100,7 @@ function requireNonNegativeInteger(value, name) {
 }
 
 export function insertIfNew(row) {
-  const result = insertStatement.run({
-    uuid: row.uuid,
-    sender_id: row.sender_id,
-    recipient_id: row.recipient_id ?? null,
-    group_id: row.group_id ?? null,
-    body: row.body,
-    sent_at: row.sent_at,
-  });
-  const message = byUuidStatement.get(row.uuid);
-
-  if (!message) {
-    throw new Error('Message insert did not produce a readable row');
-  }
-
-  return { message, created: result.changes === 1 };
+  return insertIfNewTransaction(row);
 }
 
 export function getAfterForUser(userId, afterSeq = 0, limit = config.messagePageLimit) {
@@ -79,7 +121,7 @@ export function getAfterForUser(userId, afterSeq = 0, limit = config.messagePage
       )
     ORDER BY m.seq ASC
     LIMIT ?
-  `).all(cursor, userId, userId, userId, pageSize);
+  `).all(cursor, userId, userId, userId, pageSize).map(publicMessage);
 }
 
 export function getHistory({
@@ -117,7 +159,7 @@ export function getHistory({
   });
 
   return {
-    messages: rows.slice(0, pageSize),
+    messages: rows.slice(0, pageSize).map(publicMessage),
     hasMore: rows.length > pageSize,
   };
 }

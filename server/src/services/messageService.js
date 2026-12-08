@@ -14,6 +14,13 @@ export class ServiceError extends Error {
 
 // Hard cap on message body length, matching the contract (1..2000 chars).
 const MAX_BODY_LENGTH = 2000;
+const MAX_ATTACHMENT_BYTES = 700 * 1024;
+const ALLOWED_ATTACHMENT_TYPES = new Set([
+  'image/gif',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
 
 // Ensures a value is a positive integer (>= 1). Used for ids and page limits.
 function requirePositiveInteger(value, name) {
@@ -46,14 +53,62 @@ function requireNonEmptyString(value, name) {
 
 // Validates the message body: trimmed, between 1 and MAX_BODY_LENGTH characters.
 function validateBody(body) {
-  const trimmed = String(body ?? '').trim();
-  if (trimmed.length < 1 || trimmed.length > MAX_BODY_LENGTH) {
+  const trimmed = typeof body === 'string' ? body.trim() : '';
+  if (trimmed.length > MAX_BODY_LENGTH) {
     throw new ServiceError(
       400,
-      `body must be between 1 and ${MAX_BODY_LENGTH} characters`,
+      `body must not exceed ${MAX_BODY_LENGTH} characters`,
     );
   }
   return trimmed;
+}
+
+function validateAttachment(attachment) {
+  if (attachment === undefined || attachment === null) return null;
+  if (
+    typeof attachment !== 'object'
+    || !ALLOWED_ATTACHMENT_TYPES.has(attachment.mimeType)
+    || typeof attachment.fileName !== 'string'
+    || typeof attachment.data !== 'string'
+    || attachment.data.length === 0
+    || attachment.data.length % 4 !== 0
+    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(attachment.data)
+  ) {
+    throw new ServiceError(400, 'attachment must be a supported image or GIF');
+  }
+
+  const data = Buffer.from(attachment.data, 'base64');
+  if (
+    data.length === 0
+    || data.length > MAX_ATTACHMENT_BYTES
+    || data.toString('base64') !== attachment.data
+  ) {
+    throw new ServiceError(400, 'attachment must be a valid image no larger than 700 KB');
+  }
+
+  const isPng = data.length >= 8
+    && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const isJpeg = data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff;
+  const isGif = data.length >= 6
+    && ['GIF87a', 'GIF89a'].includes(data.subarray(0, 6).toString('ascii'));
+  const isWebp = data.length >= 12
+    && data.subarray(0, 4).toString('ascii') === 'RIFF'
+    && data.subarray(8, 12).toString('ascii') === 'WEBP';
+  const signatures = {
+    'image/gif': isGif,
+    'image/jpeg': isJpeg,
+    'image/png': isPng,
+    'image/webp': isWebp,
+  };
+  if (!signatures[attachment.mimeType]) {
+    throw new ServiceError(400, 'attachment content does not match its image type');
+  }
+
+  const fileName = attachment.fileName
+    .replace(/[\/\\\u0000-\u001f\u007f]/g, '_')
+    .trim()
+    .slice(0, 120);
+  return { mimeType: attachment.mimeType, fileName: fileName || 'image', data: attachment.data };
 }
 
 // Enforces the contract rule: exactly one of recipient_id / group_id must be set.
@@ -70,10 +125,21 @@ function validateExactlyOneTarget(recipientId, groupId) {
 // - senderId is taken from the authenticated JWT, never from the client payload.
 // - Validates uuid, body, exactly-one-target, recipient existence, group membership.
 // - Delegates to messagesRepo.insertIfNew() which dedupes by uuid (UNIQUE constraint).
-export async function sendMessage(senderId, { uuid, recipient_id, group_id, body, sent_at }) {
+export async function sendMessage(senderId, {
+  uuid,
+  recipient_id,
+  group_id,
+  body,
+  sent_at,
+  attachment: rawAttachment,
+}) {
   requirePositiveInteger(senderId, 'senderId');
   requireNonEmptyString(uuid, 'uuid');
   const validatedBody = validateBody(body);
+  const attachment = validateAttachment(rawAttachment);
+  if (!validatedBody && !attachment) {
+    throw new ServiceError(400, 'body or attachment is required');
+  }
   validateExactlyOneTarget(recipient_id, group_id);
 
   // For direct messages, verify the recipient actually exists.
@@ -99,6 +165,7 @@ export async function sendMessage(senderId, { uuid, recipient_id, group_id, body
     group_id: group_id ?? null,
     body: validatedBody,
     sent_at: requireNonEmptyString(sent_at, 'sent_at'),
+    attachment,
   });
 }
 

@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS messages (
   CHECK ((recipient_id IS NULL) <> (group_id IS NULL))
 );
 
+CREATE TABLE IF NOT EXISTS message_attachments (
+  message_seq INTEGER PRIMARY KEY REFERENCES messages(seq) ON DELETE CASCADE,
+  mime_type TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  data BLOB NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_msg_recipient ON messages(recipient_id, seq);
 CREATE INDEX IF NOT EXISTS idx_msg_group ON messages(group_id, seq);
 CREATE INDEX IF NOT EXISTS idx_msg_sender ON messages(sender_id, seq);

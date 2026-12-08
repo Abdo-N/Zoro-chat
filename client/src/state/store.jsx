@@ -5,7 +5,12 @@
 // so no message is ever shown twice and order is deterministic.
 import { createSocketTransport } from '../api/socketTransport.js';
 import { add as outboxAdd, remove as outboxRemove, all as outboxAll } from '../api/outbox.js';
-import { conversationKeyForMessage } from './conversation.js';
+import {
+  clearedThroughFor,
+  conversationKeyForMessage,
+  conversationKeyForTarget,
+  saveClearedThrough,
+} from './conversation.js';
 
 // REST base origin: same origin in dev (Vite), so auth calls go to the
 // same laptop server that serves the socket.io endpoint on port 3000.
@@ -51,10 +56,16 @@ export function subscribe(listener) {
 // which messages belong to the open conversation.
 // Return messages for the open conversation, newest last (ascending seq).
 export function messagesForConversation(conversation) {
-  if (!conversation) return [];
-  const key = conversation.type === 'group' ? `group:${conversation.id}` : `user:${conversation.id}`;
+  const key = conversationKeyForTarget(conversation);
+  if (!key) return [];
+  const clearedThrough = typeof window === 'undefined'
+    ? 0
+    : clearedThroughFor(window.localStorage, state.user?.id, key);
   return state.messages
-    .filter((message) => conversationKeyForMessage(message, state.user?.id) === key)
+    .filter((message) => (
+      conversationKeyForMessage(message, state.user?.id) === key
+      && (message.seq ?? 0) > clearedThrough
+    ))
     .sort((a, b) => a.seq - b.seq);
 }
 
@@ -132,6 +143,21 @@ export async function logout() {
 
 export function selectConversation(conversation) {
   setState({ selectedConversation: conversation });
+}
+
+export function clearConversationForCurrentDevice(conversation) {
+  const userId = state.user?.id;
+  const key = conversationKeyForTarget(conversation);
+  if (!userId || !key || typeof window === 'undefined') {
+    throw new Error('You must be signed in to clear a conversation');
+  }
+
+  saveClearedThrough(window.localStorage, userId, key, state.lastSeq);
+  setState({
+    messages: state.messages.filter((message) => (
+      conversationKeyForMessage(message, userId) !== key
+    )),
+  });
 }
 
 // Send through the active transport, then optimistically add the stored

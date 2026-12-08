@@ -118,6 +118,20 @@ test('socket transport authenticates and syncs from the saved cursor on every co
   assert.deepEqual(received, [{ uuid: 'synced-message', seq: 11 }]);
   assert.equal(browser.values.get(cursorKey), '11');
 
+  const attachment = {
+    mimeType: 'image/gif',
+    fileName: 'wave.gif',
+    data: 'R0lG',
+  };
+  await transport.send({
+    uuid: 'gif-send',
+    recipient_id: 8,
+    body: '',
+    sent_at: '2026-12-08T00:00:00.000Z',
+    attachment,
+  });
+  assert.deepEqual(socket.emitted[1].payload.attachment, attachment);
+
   socket.connected = false;
   socket.trigger('disconnect', 'transport close');
   socket.io.trigger('reconnect_attempt');
@@ -125,9 +139,9 @@ test('socket transport authenticates and syncs from the saved cursor on every co
   socket.trigger('connect');
   await new Promise(resolve => setImmediate(resolve));
 
-  assert.deepEqual(socket.emitted[1], {
+  assert.deepEqual(socket.emitted[2], {
     event: 'sync:request',
-    payload: { afterSeq: 11, limit: 100 },
+    payload: { afterSeq: 20, limit: 100 },
   });
   assert.ok(statuses.includes('reconnecting'));
   transport.disconnect();
