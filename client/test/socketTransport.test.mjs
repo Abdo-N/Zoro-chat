@@ -12,6 +12,7 @@ class FakeSocket {
     this.emitted = [];
     this.syncResponses = syncResponses;
     this.connected = false;
+    this.disconnectCalls = 0;
     this.io = {
       handlers: new Map(),
       on: (event, callback) => this.io.handlers.set(event, callback),
@@ -50,6 +51,7 @@ class FakeSocket {
   }
 
   disconnect() {
+    this.disconnectCalls += 1;
     this.connected = false;
     this.trigger('disconnect', 'io client disconnect');
   }
@@ -128,5 +130,33 @@ test('socket transport authenticates and syncs from the saved cursor on every co
     payload: { afterSeq: 11, limit: 100 },
   });
   assert.ok(statuses.includes('reconnecting'));
+  transport.disconnect();
+});
+
+test('a temporary initial connection error keeps the socket available to reconnect', async (t) => {
+  const browser = installWindow();
+  t.after(browser.restore);
+  const encodedPayload = Buffer
+    .from(JSON.stringify({ id: 7, username: 'sameh' }))
+    .toString('base64url');
+  const token = `header.${encodedPayload}.signature`;
+  const socket = new FakeSocket([[]]);
+  const transport = createSocketTransport({
+    outbox: { all: () => [], remove: () => {} },
+    ioFactory: () => socket,
+  });
+
+  const connecting = transport.connect(token);
+  socket.trigger('connect_error', new Error('temporary network failure'));
+  await assert.rejects(connecting, /temporary network failure/);
+  assert.equal(socket.disconnectCalls, 0);
+
+  socket.io.trigger('reconnect_attempt');
+  socket.connected = true;
+  socket.trigger('connect');
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(socket.disconnectCalls, 0);
+  assert.ok(socket.emitted.some(({ event }) => event === 'sync:request'));
   transport.disconnect();
 });

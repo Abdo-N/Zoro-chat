@@ -165,8 +165,9 @@ export function createSocketTransport({
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         if (socket === connectingSocket && !connectingSocket.connected) {
-          stopConnection();
           reject(new Error('Socket connection timed out'));
+        } else if (socket !== connectingSocket) {
+          reject(new Error('Socket connection was closed before connecting'));
         }
       }, 10000);
 
@@ -176,7 +177,6 @@ export function createSocketTransport({
       });
       connectingSocket.once('connect_error', (error) => {
         clearTimeout(timeout);
-        if (socket === connectingSocket) stopConnection();
         reject(error);
       });
     });

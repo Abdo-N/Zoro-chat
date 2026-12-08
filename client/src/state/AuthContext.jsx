@@ -45,9 +45,10 @@ async function establishSession(session) {
   try {
     await transport.connect(session.token);
   } catch (error) {
-    clearSavedSession();
-    await logoutFromStore();
-    throw new Error(`Signed in, but could not connect to messaging: ${error.message}`);
+    console.warn(
+      'Signed in, but the socket is not connected yet; keeping the session while it retries:',
+      error.message,
+    );
   }
 
   return session.user;
@@ -84,10 +85,11 @@ export function AuthProvider({ children }) {
         if (session && !validSession(session)) clearSavedSession();
         if (validSession(session)) {
           setState({ user: session.user, token: session.token, status: 'offline' });
-          transport.connect(session.token).catch(async (error) => {
-            clearSavedSession();
-            await logoutFromStore();
-            console.error('Could not restore the saved session:', error.message);
+          transport.connect(session.token).catch((error) => {
+            console.warn(
+              'Could not connect the restored session yet; keeping it while the socket retries:',
+              error.message,
+            );
           });
         }
       }

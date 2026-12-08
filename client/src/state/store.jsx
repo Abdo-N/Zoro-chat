@@ -5,6 +5,7 @@
 // so no message is ever shown twice and order is deterministic.
 import { createSocketTransport } from '../api/socketTransport.js';
 import { add as outboxAdd, remove as outboxRemove, all as outboxAll } from '../api/outbox.js';
+import { conversationKeyForMessage } from './conversation.js';
 
 // REST base origin: same origin in dev (Vite), so auth calls go to the
 // same laptop server that serves the socket.io endpoint on port 3000.
@@ -48,16 +49,13 @@ export function subscribe(listener) {
 // Conversation key groups messages by their target: direct messages use the
 // peer's id, group messages use the group id. This is how ChatScreen knows
 // which messages belong to the open conversation.
-function conversationKey(message) {
-  if (message.group_id) return `group:${message.group_id}`;
-  return `user:${message.recipient_id ?? message.sender_id}`;
-}
-
 // Return messages for the open conversation, newest last (ascending seq).
 export function messagesForConversation(conversation) {
   if (!conversation) return [];
   const key = conversation.type === 'group' ? `group:${conversation.id}` : `user:${conversation.id}`;
-  return state.messages.filter((m) => conversationKey(m) === key).sort((a, b) => a.seq - b.seq);
+  return state.messages
+    .filter((message) => conversationKeyForMessage(message, state.user?.id) === key)
+    .sort((a, b) => a.seq - b.seq);
 }
 
 async function apiRequest(path, { method = 'GET', body } = {}) {

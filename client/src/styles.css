@@ -1,8 +1,8 @@
 .chat-screen {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 120px);
-  max-height: 600px;
+  height: min(72vh, 640px);
+  min-height: 360px;
   border: 1px solid #ddd;
   border-radius: 0.5rem;
   overflow: hidden;
@@ -13,7 +13,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.75rem 1rem;
+  gap: 0.75rem;
+  padding: 0.75rem;
   border-bottom: 1px solid #ddd;
   background: #f8f9fa;
 }
@@ -32,6 +33,7 @@
 
 .messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 1rem;
   display: flex;
@@ -41,57 +43,69 @@
 }
 
 .message {
-  max-width: 70%;
+  max-width: min(78%, 42rem);
   padding: 0.5rem 0.75rem;
   border-radius: 0.5rem;
   font-size: 0.9rem;
+  overflow-wrap: anywhere;
 }
 
 .message.sent {
   align-self: flex-end;
   background: #e3f2fd;
+  color: #17324d;
   border-bottom-right-radius: 0.1rem;
 }
 
 .message.received {
   align-self: flex-start;
-  background: #fff;
-  border: 1px solid #ddd;
+  background: #f1f5f9;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
 }
 
 .message-body {
   margin-bottom: 0.25rem;
   word-wrap: break-word;
+  color: inherit;
+  font-weight: 500;
 }
 
 .message-meta {
   font-size: 0.7rem;
-  color: #666;
+  color: #475569;
 }
 
 .send-form {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   gap: 0.5rem;
-  padding: 0.75rem 1rem;
+  padding: 0.75rem;
   border-top: 1px solid #ddd;
   background: #fff;
 }
 
 .send-form input {
-  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 3rem;
+  margin: 0;
   padding: 0.75rem;
   font-size: 1rem;
-  min-height: 2.5rem;
   background: #fff;
   border: 1px solid #ddd;
   border-radius: 0.25rem;
 }
 
 .send-form button {
-  min-height: 2.5rem;
+  width: auto;
+  min-width: 5rem;
+  min-height: 3rem;
+  margin: 0;
   padding: 0.75rem 1rem;
   font-size: 1rem;
-  height: auto;
+  white-space: nowrap;
 }
 
 .error {
@@ -109,6 +123,22 @@
   border-bottom: 1px solid #ddd;
   background: #f8f9fa;
   margin-bottom: 1rem;
+}
+
+.connection-status {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.25rem;
+  background: #f8f9fa;
+}
+
+.connection-status.online {
+  color: #176b32;
+}
+
+.connection-status.offline,
+.connection-status.reconnecting {
+  color: #8a4b08;
 }
 
 .auth-screen, .list-screen {
@@ -181,4 +211,25 @@
   color: #176b32;
   background: #e8f5e9;
   font-size: 0.85rem;
+}
+
+@media (max-width: 600px) {
+  .chat-screen {
+    height: calc(100dvh - 13rem);
+    min-height: 300px;
+    max-height: 640px;
+  }
+
+  .chat-header {
+    flex-wrap: wrap;
+    padding: 0.625rem;
+  }
+
+  .messages {
+    padding: 0.75rem;
+  }
+
+  .message {
+    max-width: 88%;
+  }
 }

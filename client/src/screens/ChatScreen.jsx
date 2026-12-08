@@ -1,6 +1,7 @@
 // ChatScreen.jsx: chat UI wired to the store and socket transport.
 import { useState, useEffect, useRef } from 'react';
 import { getState, subscribe, sendMessage as sendStoreMessage, selectConversation, sync, messagesForConversation } from '../state/store.jsx';
+import { createUuid } from '../api/uuid.js';
 
 export default function ChatScreen() {
   const [state, setLocalState] = useState(getState());
@@ -22,15 +23,14 @@ export default function ChatScreen() {
     if (!input.trim()) return;
     setError(null);
 
-    const message = {
-      uuid: crypto.randomUUID(),
-      recipient_id: state.selectedConversation?.type === 'user' ? state.selectedConversation.id : null,
-      group_id: state.selectedConversation?.type === 'group' ? state.selectedConversation.id : null,
-      body: input.trim(),
-      sent_at: new Date().toISOString(),
-    };
-
     try {
+      const message = {
+        uuid: createUuid(),
+        recipient_id: state.selectedConversation?.type === 'user' ? state.selectedConversation.id : null,
+        group_id: state.selectedConversation?.type === 'group' ? state.selectedConversation.id : null,
+        body: input.trim(),
+        sent_at: new Date().toISOString(),
+      };
       await sendStoreMessage(message);
       setInput('');
     } catch (err) {
@@ -76,6 +76,7 @@ export default function ChatScreen() {
 
       <form onSubmit={handleSend} className="send-form">
         <input
+          type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Type a message..."

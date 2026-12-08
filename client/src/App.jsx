@@ -32,6 +32,11 @@ export default function App() {
           <button className="button" onClick={logout}>Logout</button>
         </div>
       )}
+      {state.user && screen !== 'chat' && (
+        <p className={`connection-status ${state.status}`} role="status" aria-live="polite">
+          Connection: <strong>{state.status}</strong>
+        </p>
+      )}
       {screen === 'auth' && <AuthScreen />}
       {screen === 'list' && (
         <ErrorBoundary>
