@@ -1,5 +1,11 @@
 import { Server } from 'socket.io';
-import { sendMessage, syncForUser, ServiceError } from '../services/messageService.js';
+import {
+  deleteMessageForUser,
+  sendMessage,
+  syncDeletionsForUser,
+  syncForUser,
+  ServiceError,
+} from '../services/messageService.js';
 import { listForUser } from '../db/groupsRepo.js';
 import { verifySocketToken } from '../auth/index.js';
 import { messageStored, socketConnected, socketDisconnected } from '../metrics/metrics.js';
@@ -16,6 +22,7 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
     maxHttpBufferSize: 8 * 1024 * 1024,
     allowEIO3: true,
   });
+  const messageEvents = createMessageEvents(io);
 
   // Socket auth verifier: verifies the JWT from handshake auth and attaches
   // the verified user to the socket. sender_id always comes from the JWT, never
@@ -72,7 +79,7 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
           throw new ServiceError(400, 'message:send requires a JSON payload');
         }
 
-        const { uuid, recipient_id, group_id, body, sent_at, attachment } = payload;
+        const { uuid, recipient_id, group_id, body, sent_at, attachment, poll } = payload;
         const result = await sendMessage(currentUser.id, {
           uuid,
           recipient_id,
@@ -80,6 +87,7 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
           body,
           sent_at,
           attachment,
+          poll,
         });
 
         const { message, created } = result;
@@ -120,6 +128,43 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
       }
     });
 
+    socket.on('message:delete', async (payload, callback) => {
+      try {
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw new ServiceError(400, 'message:delete requires a JSON payload');
+        }
+        const message = await deleteMessageForUser(user.id, payload.seq);
+        messageEvents.notifyMessageDeleted(message);
+        callback({ ok: true, message });
+      } catch (error) {
+        callback({
+          ok: false,
+          error: {
+            code: error.status || 500,
+            message: error.message || 'Internal server error',
+          },
+        });
+      }
+    });
+
+    socket.on('sync:deletions', async (payload, callback) => {
+      try {
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw new ServiceError(400, 'sync:deletions requires a JSON payload');
+        }
+        const result = await syncDeletionsForUser(user.id, payload.afterId, payload.limit);
+        callback({ ok: true, ...result });
+      } catch (error) {
+        callback({
+          ok: false,
+          error: {
+            code: error.status || 500,
+            message: error.message || 'Internal server error',
+          },
+        });
+      }
+    });
+
     // Handles client sync / catch-up requests after reconnect.
     socket.on('sync:request', async (payload, callback) => {
       const { id: socketId3, user: currentUser } = socket;
@@ -147,6 +192,37 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
   });
 
   return io;
+}
+
+export function createMessageEvents(io) {
+  if (typeof io?.to !== 'function') {
+    throw new TypeError('A Socket.IO server instance is required');
+  }
+
+  return {
+    notifyMessageDeleted(message) {
+      if (!message || !Number.isSafeInteger(message.seq)) {
+        throw new TypeError('A valid deleted message is required');
+      }
+      const rooms = message.group_id
+        ? [`group:${message.group_id}`]
+        : [`user:${message.sender_id}`, `user:${message.recipient_id}`];
+      for (const room of new Set(rooms)) {
+        io.to(room).emit('message:deleted', { message });
+      }
+    },
+    notifyMessageUpdated(message) {
+      if (!message || !Number.isSafeInteger(message.seq)) {
+        throw new TypeError('A valid updated message is required');
+      }
+      const rooms = message.group_id
+        ? [`group:${message.group_id}`]
+        : [`user:${message.sender_id}`, `user:${message.recipient_id}`];
+      for (const room of new Set(rooms)) {
+        io.to(room).emit('message:updated', { message });
+      }
+    },
+  };
 }
 
 

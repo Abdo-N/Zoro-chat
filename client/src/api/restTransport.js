@@ -6,6 +6,8 @@ class HttpError extends Error {
   }
 }
 
+export const DELETION_CURSOR_STORAGE_PREFIX = 'messaging-app-last-deletion:';
+
 function requireTransportDependencies({ outbox, fetchImpl, pollIntervalMs }) {
   if (!outbox || typeof outbox.all !== 'function' || typeof outbox.remove !== 'function') {
     throw new TypeError('An outbox with all() and remove() methods is required');
@@ -22,6 +24,7 @@ export function createRestTransport({
   baseUrl = '',
   outbox,
   getLastSeq = () => 0,
+  getUserId = () => null,
   fetchImpl = globalThis.fetch,
   pollIntervalMs = 1000,
 } = {}) {
@@ -29,16 +32,53 @@ export function createRestTransport({
   if (typeof getLastSeq !== 'function') {
     throw new TypeError('getLastSeq must be a function');
   }
+  if (typeof getUserId !== 'function') {
+    throw new TypeError('getUserId must be a function');
+  }
 
   let token = null;
   let active = false;
   let busy = false;
   let pollTimer = null;
   let status = 'offline';
+  let cursorUserId = null;
+  let lastDeletionId = 0;
   const messages = new Set();
   const statuses = new Set();
   const errors = new Set();
   const inFlight = new Map();
+
+  function deletionCursorKey() {
+    return cursorUserId === null
+      ? null
+      : `${DELETION_CURSOR_STORAGE_PREFIX}${cursorUserId}`;
+  }
+
+  function readDeletionCursor() {
+    const key = deletionCursorKey();
+    if (!key || typeof window === 'undefined') return 0;
+    try {
+      const saved = window.localStorage.getItem(key);
+      if (saved === null) return 0;
+      const value = Number(saved);
+      if (Number.isSafeInteger(value) && value >= 0) return value;
+      window.localStorage.removeItem(key);
+      reportError(new Error('Invalid saved deletion cursor; loading deletion updates from the beginning'));
+    } catch (error) {
+      reportError(new Error(`Could not read the saved deletion cursor: ${error.message}`));
+    }
+    return 0;
+  }
+
+  function saveDeletionCursor(value) {
+    const key = deletionCursorKey();
+    if (!key || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(key, String(value));
+    } catch (error) {
+      reportError(new Error(`Could not save the message deletion cursor: ${error.message}`));
+    }
+  }
 
   function setStatus(nextStatus) {
     if (status === nextStatus) return;
@@ -104,6 +144,7 @@ export function createRestTransport({
       body: message.body,
       sent_at: message.sent_at,
       ...(message.attachment ? { attachment: message.attachment } : {}),
+      ...(message.poll ? { poll: message.poll } : {}),
     };
     const sending = request('/api/messages', { method: 'POST', body: payload })
       .then((result) => {
@@ -138,7 +179,19 @@ export function createRestTransport({
     if (!Array.isArray(result?.messages)) {
       throw new Error('REST server returned an invalid sync response');
     }
-    return result.messages;
+    if (cursorUserId === null) return result.messages;
+
+    const deletions = await request(`/api/messages/deletions?after=${lastDeletionId}`);
+    if (
+      !Array.isArray(deletions?.messages)
+      || !Number.isSafeInteger(deletions.nextCursor)
+      || deletions.nextCursor < lastDeletionId
+    ) {
+      throw new Error('REST server returned an invalid deletion sync response');
+    }
+    lastDeletionId = deletions.nextCursor;
+    saveDeletionCursor(lastDeletionId);
+    return [...result.messages, ...deletions.messages];
   }
 
   async function poll() {
@@ -191,6 +244,8 @@ export function createRestTransport({
   function disconnect() {
     active = false;
     token = null;
+    cursorUserId = null;
+    lastDeletionId = 0;
     if (pollTimer !== null) clearTimeout(pollTimer);
     pollTimer = null;
     setStatus('offline');
@@ -203,6 +258,9 @@ export function createRestTransport({
       }
       disconnect();
       token = nextToken;
+      const userId = getUserId();
+      cursorUserId = Number.isSafeInteger(userId) && userId > 0 ? userId : null;
+      lastDeletionId = readDeletionCursor();
       active = true;
       await poll();
     },

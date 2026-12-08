@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 
 process.env.DB_PATH = ':memory:';
 
-const [{ db }, messagesRepo, usersRepo] = await Promise.all([
+const [{ db }, messagesRepo, usersRepo, messageService] = await Promise.all([
   import('../src/db/index.js'),
   import('../src/db/messagesRepo.js'),
   import('../src/db/usersRepo.js'),
+  import('../src/services/messageService.js'),
 ]);
 
 function resetDatabase() {
@@ -16,6 +17,7 @@ function resetDatabase() {
     DELETE FROM groups;
     DELETE FROM users;
   `);
+  db.prepare("DELETE FROM sqlite_sequence WHERE name = 'message_deletions'").run();
 }
 
 function seedUsers() {
@@ -73,6 +75,83 @@ test('message retries preserve a persisted GIF attachment', () => {
   assert.deepEqual(message.message.attachment, attachment);
   assert.deepEqual(retry.message.attachment, attachment);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM message_attachments').get().count, 1);
+});
+
+test('message reactions are shared, account-aware, and removable', () => {
+  resetDatabase();
+  const { alice, bob } = seedUsers();
+  const message = insertMessage({
+    uuid: 'reaction-message',
+    sender_id: alice,
+    recipient_id: bob,
+    body: 'hello',
+  });
+
+  const reacted = messagesRepo.setReactionForUser(message.seq, bob, '👍', true);
+  assert.deepEqual(reacted.message.reactions, [
+    { emoji: '👍', count: 1, reacted: true },
+  ]);
+  assert.deepEqual(messagesRepo.getAfterForUser(alice, 0, 100)[0].reactions, [
+    { emoji: '👍', count: 1, reacted: false },
+  ]);
+
+  messagesRepo.setReactionForUser(message.seq, bob, '👍', false);
+  assert.deepEqual(messagesRepo.getAfterForUser(alice, 0, 100)[0].reactions, []);
+});
+
+test('conversation search and read cursors stay scoped to the selected chat', () => {
+  resetDatabase();
+  const { alice, bob, carol } = seedUsers();
+  const directMessage = insertMessage({
+    uuid: 'find-this',
+    sender_id: bob,
+    recipient_id: alice,
+    body: 'A searchable message',
+  });
+  insertMessage({
+    uuid: 'not-this-chat',
+    sender_id: carol,
+    recipient_id: alice,
+    body: 'A searchable message in another chat',
+  });
+
+  const results = messagesRepo.searchForUser(alice, 'searchable', { withUser: bob });
+  assert.deepEqual(results.map((message) => message.seq), [directMessage.seq]);
+
+  const updated = messagesRepo.setReadCursorForUser(alice, directMessage.seq, {
+    withUser: bob,
+  });
+  assert.equal(updated.lastReadSeq, directMessage.seq);
+  assert.deepEqual(messagesRepo.getReadCursorsForConversation(bob, {
+    withUser: alice,
+  }), [{ userId: alice, lastReadSeq: directMessage.seq }]);
+  assert.deepEqual(messagesRepo.setReadCursorForUser(alice, 0, {
+    withUser: bob,
+  }), { lastReadSeq: directMessage.seq });
+
+  assert.deepEqual(messagesRepo.setReadCursorForUser(alice, 999, {
+    withUser: bob,
+  }), { error: 'message_not_found' });
+});
+
+test('message service stores supported voice-message attachments', async () => {
+  resetDatabase();
+  const { alice, bob } = seedUsers();
+  const attachment = {
+    mimeType: 'audio/webm',
+    fileName: 'voice-message.webm',
+    data: Buffer.from([0x1a, 0x45, 0xdf, 0xa3]).toString('base64'),
+  };
+  const result = await messageService.sendMessage(alice, {
+    uuid: 'voice-message',
+    recipient_id: bob,
+    body: '',
+    sent_at: '2026-12-01T00:00:00.000Z',
+    attachment,
+  });
+
+  assert.deepEqual(result.message.attachment, attachment);
+  assert.deepEqual(messagesRepo.getAfterForUser(bob, 0, 100)[0].attachment, attachment);
 });
 
 test('message UUID retries return the original row without creating a duplicate', () => {
@@ -162,6 +241,103 @@ test('history paginates newest-first and supports a sequence cursor', () => {
   });
   assert.deepEqual(older.messages.map((message) => message.uuid), [first.uuid]);
   assert.equal(older.hasMore, false);
+});
+
+test('message deletion is sender-only and leaves a content-free tombstone', async () => {
+  resetDatabase();
+  const { alice, bob } = seedUsers();
+  const message = insertMessage({ uuid: 'delete-me', sender_id: alice, recipient_id: bob });
+
+  await assert.rejects(
+    messageService.deleteMessageForUser(bob, message.seq),
+    { status: 403, message: 'Only the sender can delete this message' },
+  );
+  const deleted = await messageService.deleteMessageForUser(alice, message.seq);
+  assert.equal(deleted.deleted, true);
+  assert.equal(deleted.body, '');
+  assert.equal(deleted.attachment, undefined);
+  assert.equal(messagesRepo.getAfterForUser(bob, 0, 100).find(({ seq }) => seq === message.seq).deleted, true);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM message_deletions').get().count, 1);
+});
+
+test('deletion sync returns visible tombstones and advances beyond invisible events', async () => {
+  resetDatabase();
+  const { alice, bob, carol, dave } = seedUsers();
+  const visible = insertMessage({ uuid: 'visible-delete', sender_id: alice, recipient_id: bob });
+  const privateMessage = insertMessage({ uuid: 'private-delete', sender_id: carol, recipient_id: dave });
+  await messageService.deleteMessageForUser(alice, visible.seq);
+  await messageService.deleteMessageForUser(carol, privateMessage.seq);
+
+  const page = await messageService.syncDeletionsForUser(bob, 0);
+  assert.deepEqual(page.messages.map(({ uuid }) => uuid), ['visible-delete']);
+  assert.equal(page.nextCursor, 2);
+  assert.deepEqual(await messageService.syncDeletionsForUser(bob, page.nextCursor), {
+    messages: [],
+    nextCursor: 2,
+  });
+});
+
+test('polls allow one vote per participant and changing it until the creator closes the poll', async () => {
+  resetDatabase();
+  const { alice, bob, carol } = seedUsers();
+  const { message } = await messageService.sendMessage(alice, {
+    uuid: 'poll-message',
+    recipient_id: bob,
+    body: 'Which color?',
+    sent_at: '2026-12-01T00:00:00.000Z',
+    poll: { options: ['Green', 'Blue'] },
+  });
+
+  assert.deepEqual(message.poll, {
+    options: [
+      { index: 0, label: 'Green', votes: 0 },
+      { index: 1, label: 'Blue', votes: 0 },
+    ],
+    myVote: null,
+    closed: false,
+  });
+  const firstVote = await messageService.voteOnPoll(bob, message.seq, 1);
+  assert.equal(firstVote.poll.options[1].votes, 1);
+  assert.equal(firstVote.poll.myVote, 1);
+
+  const changedVote = await messageService.voteOnPoll(bob, message.seq, 0);
+  assert.equal(changedVote.poll.options[0].votes, 1);
+  assert.equal(changedVote.poll.options[1].votes, 0);
+  assert.equal(changedVote.poll.myVote, 0);
+  await assert.rejects(messageService.closePoll(bob, message.seq), {
+    status: 403,
+    message: 'Only the poll creator can close it',
+  });
+  await messageService.closePoll(alice, message.seq);
+  await assert.rejects(messageService.voteOnPoll(bob, message.seq, 1), {
+    status: 409,
+    message: 'This poll is closed',
+  });
+  await assert.rejects(messageService.voteOnPoll(carol, message.seq, 1), {
+    status: 404,
+    message: 'Message not found',
+  });
+});
+
+test('conversation members can pin and unpin messages for everyone', async () => {
+  resetDatabase();
+  const { alice, bob, carol } = seedUsers();
+  const message = insertMessage({ uuid: 'pin-me', sender_id: alice, recipient_id: bob });
+
+  const pinned = await messageService.setMessagePinned(bob, message.seq, true);
+  assert.equal(pinned.pinned.pinned_by, bob);
+  assert.equal(
+    messagesRepo.getPinnedForConversation(alice, { withUser: bob })[0].seq,
+    message.seq,
+  );
+  await assert.rejects(messageService.setMessagePinned(carol, message.seq, false), {
+    status: 404,
+    message: 'Message not found',
+  });
+
+  const unpinned = await messageService.setMessagePinned(alice, message.seq, false);
+  assert.equal(unpinned.pinned, undefined);
+  assert.deepEqual(messagesRepo.getPinnedForConversation(bob, { withUser: alice }), []);
 });
 
 test('schema rejects messages with both or neither destination', () => {

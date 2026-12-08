@@ -9,6 +9,7 @@ const { createAuthRouter } = await import('../src/routes/auth.js');
 
 test('auth routes validate registration, protect credentials, and list other users', async (t) => {
   const accounts = new Map();
+  const avatars = new Map();
   let nextId = 1;
   const usersRepo = {
     createUser(username, password_hash) {
@@ -28,10 +29,36 @@ test('auth routes validate registration, protect credentials, and list other use
       return { id: user.id, username: user.username };
     },
     findByUsername(username) {
-      return accounts.get(username) ?? null;
+      const user = accounts.get(username);
+      if (!user) return null;
+      const avatar = avatars.get(user.id);
+      return avatar
+        ? { ...user, avatar_url: `/api/users/${user.id}/avatar?v=${avatar.version}` }
+        : user;
     },
     listAll(excludeUserId) {
-      return [...accounts.values()].filter(user => user.id !== excludeUserId);
+      return [...accounts.values()]
+        .filter(user => user.id !== excludeUserId)
+        .map((user) => {
+          const avatar = avatars.get(user.id);
+          return {
+            id: user.id,
+            username: user.username,
+            ...(avatar ? { avatar_url: `/api/users/${user.id}/avatar?v=${avatar.version}` } : {}),
+          };
+        });
+    },
+    getAvatarById(userId) {
+      const avatar = avatars.get(userId);
+      return avatar ? { mime_type: avatar.mimeType, data: avatar.data } : null;
+    },
+    saveAvatarForUser(userId, mimeType, data) {
+      const version = (avatars.get(userId)?.version ?? 0) + 1;
+      avatars.set(userId, { mimeType, data, version });
+      return `/api/users/${userId}/avatar?v=${version}`;
+    },
+    deleteAvatarForUser(userId) {
+      avatars.delete(userId);
     },
   };
 
@@ -49,6 +76,7 @@ test('auth routes validate registration, protect credentials, and list other use
     server.close(error => error ? reject(error) : resolve());
   }));
   const baseUrl = `http://127.0.0.1:${server.address().port}/api`;
+  const origin = `http://127.0.0.1:${server.address().port}`;
   const postJson = (path, body) => fetch(`${baseUrl}${path}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -118,4 +146,32 @@ test('auth routes validate registration, protect credentials, and list other use
   assert.deepEqual(await usersResponse.json(), {
     users: [{ id: 2, username: 'other_user' }],
   });
+
+  const avatarBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const avatar = await fetch(`${baseUrl}/users/me/avatar`, {
+    method: 'PUT',
+    headers: {
+      authorization: `Bearer ${loginResult.token}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      mimeType: 'image/png',
+      data: avatarBytes.toString('base64'),
+    }),
+  });
+  assert.equal(avatar.status, 200);
+  const avatarResult = await avatar.json();
+  assert.equal(avatarResult.user.avatar_url, '/api/users/1/avatar?v=1');
+
+  const publicAvatar = await fetch(`${origin}${avatarResult.user.avatar_url}`);
+  assert.equal(publicAvatar.status, 200);
+  assert.equal(publicAvatar.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await publicAvatar.arrayBuffer()), avatarBytes);
+
+  const removed = await fetch(`${baseUrl}/users/me/avatar`, {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${loginResult.token}` },
+  });
+  assert.equal(removed.status, 200);
+  assert.equal('avatar_url' in (await removed.json()).user, false);
 });

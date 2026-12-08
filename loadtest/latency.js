@@ -16,7 +16,12 @@ import { createMessagesRouter } from '../server/src/routes/messages.js';
 import { db } from '../server/src/db/index.js';
 import { signToken } from '../server/src/auth/index.js';
 import { requireAuth } from '../server/src/auth/index.js';
-import { sendMessage as svcSend, syncForUser } from '../server/src/services/messageService.js';
+import {
+  deleteMessageForUser,
+  sendMessage as svcSend,
+  syncDeletionsForUser,
+  syncForUser,
+} from '../server/src/services/messageService.js';
 import {
   socketConnected as mSocketConnected,
   socketDisconnected as mSocketDisconnected,
@@ -83,11 +88,17 @@ app.use(express.json());
 app.use('/api', createAuthRouter({ usersRepo }));
 app.use('/api', createMessagesRouter({
   requireAuth,
-  messageService: { sendMessage: svcSend, syncForUser },
+  messageService: {
+    sendMessage: svcSend,
+    syncForUser,
+    deleteMessageForUser,
+    syncDeletionsForUser,
+  },
   messagesRepo,
   usersRepo,
   groupsRepo,
   metrics,
+  messageEvents: { notifyMessageDeleted() {} },
 }));
 
 const httpServer = createServer(app);

@@ -124,8 +124,20 @@ export function AuthProvider({ children }) {
     await logoutFromStore();
   }
 
+  function updateUserProfile(profile) {
+    if (!user || !profile || typeof profile !== 'object') {
+      throw new TypeError('A signed-in user and profile update are required');
+    }
+    const updatedUser = { ...user, ...profile };
+    window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({
+      token,
+      user: updatedUser,
+    }));
+    setState({ user: updatedUser });
+  }
+
   return (
-    <AuthContext.Provider value={{ user, token, login, register, logout }}>
+    <AuthContext.Provider value={{ user, token, login, register, logout, updateUserProfile }}>
       {children}
     </AuthContext.Provider>
   );

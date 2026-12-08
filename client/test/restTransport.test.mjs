@@ -72,6 +72,49 @@ test('connect resends queued messages with their UUIDs and syncs from lastSeq', 
   transport.disconnect();
 });
 
+test('REST polling persists a deletion cursor and merges remote tombstones', async (t) => {
+  const originalWindow = globalThis.window;
+  const storage = new Map([['messaging-app-last-deletion:42', '3']]);
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    },
+  };
+  t.after(() => {
+    globalThis.window = originalWindow;
+  });
+
+  const requested = [];
+  const received = [];
+  const transport = createRestTransport({
+    outbox: { all: async () => [], remove: async () => {} },
+    getUserId: () => 42,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url) => {
+      requested.push(url);
+      if (url.startsWith('/api/messages/deletions')) {
+        return jsonResponse({
+          messages: [{ uuid: 'gone', seq: 4, body: '', deleted: true }],
+          nextCursor: 4,
+        });
+      }
+      return jsonResponse({ messages: [{ uuid: 'new', seq: 5 }] });
+    },
+  });
+  t.after(() => transport.disconnect());
+  transport.onMessage((message) => received.push(message));
+  await transport.connect('jwt-token');
+
+  assert.deepEqual(requested, [
+    '/api/messages?after=0',
+    '/api/messages/deletions?after=3',
+  ]);
+  assert.deepEqual(received.map(({ uuid }) => uuid), ['new', 'gone']);
+  assert.equal(storage.get('messaging-app-last-deletion:42'), '4');
+});
+
 test('send returns the stored message, and failed requests reject and report errors', async (t) => {
   const failures = [];
   let postedPayload;
@@ -81,7 +124,11 @@ test('send returns the stored message, and failed requests reject and report err
       if (options.method === 'POST') {
         const body = JSON.parse(options.body);
         postedPayload = body;
-        if (body.uuid === 'send-uuid' || body.uuid === 'attachment-uuid') {
+        if (
+          body.uuid === 'send-uuid'
+          || body.uuid === 'attachment-uuid'
+          || body.uuid === 'poll-uuid'
+        ) {
           return jsonResponse({ message: { uuid: body.uuid, seq: 8 } }, 200);
         }
         return jsonResponse({ error: 'unavailable' }, 503);
@@ -106,6 +153,13 @@ test('send returns the stored message, and failed requests reject and report err
     attachment,
   });
   assert.deepEqual(postedPayload.attachment, attachment);
+  const poll = { options: ['Friday', 'Saturday'] };
+  await transport.send({
+    uuid: 'poll-uuid',
+    body: 'Which day?',
+    poll,
+  });
+  assert.deepEqual(postedPayload.poll, poll);
   await assert.rejects(transport.send({ uuid: 'failed-uuid', body: 'hello' }), /unavailable/);
   assert.equal(failures.length, 1);
 });

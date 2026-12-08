@@ -6,12 +6,15 @@
 import { createSocketTransport } from '../api/socketTransport.js';
 import { createRestTransport } from '../api/restTransport.js';
 import { createTransportManager } from '../api/transportManager.js';
+import { upsertMessage } from './messageList.js';
 import { add as outboxAdd, remove as outboxRemove, all as outboxAll } from '../api/outbox.js';
 import {
   clearedThroughFor,
   conversationKeyForMessage,
   conversationKeyForTarget,
+  readThroughFor,
   saveClearedThrough,
+  saveReadThrough,
 } from './conversation.js';
 
 // REST base origin: same origin in dev (Vite), so auth calls go to the
@@ -34,6 +37,7 @@ const socketTransport = createSocketTransport({ outbox });
 const restTransport = createRestTransport({
   outbox,
   getLastSeq: () => state.lastSeq,
+  getUserId: () => state.user?.id,
 });
 export const transport = createTransportManager({ socketTransport, restTransport });
 
@@ -145,6 +149,18 @@ export async function logout() {
 }
 
 export function selectConversation(conversation) {
+  const userId = state.user?.id;
+  const conversationKey = conversationKeyForTarget(conversation);
+  if (userId && conversationKey && typeof window !== 'undefined') {
+    const latestSeq = state.messages.reduce((latest, message) => (
+      conversationKeyForMessage(message, userId) === conversationKey
+        ? Math.max(latest, message.seq ?? 0)
+        : latest
+    ), 0);
+    if (latestSeq > 0) {
+      saveReadThrough(window.localStorage, userId, conversationKey, latestSeq);
+    }
+  }
   setState({ selectedConversation: conversation });
 }
 
@@ -181,13 +197,36 @@ export async function sendMessage(message) {
   return sent;
 }
 
+export async function deleteMessageForEveryone(seq) {
+  if (!Number.isSafeInteger(seq) || seq < 1) {
+    throw new TypeError('A saved message sequence is required');
+  }
+  const result = await apiRequest(`/messages/${seq}`, { method: 'DELETE' });
+  if (!result?.message || result.message.seq !== seq || !result.message.deleted) {
+    throw new Error('Server returned an invalid message deletion response');
+  }
+  addMessage(result.message);
+  return result.message;
+}
+
 // Add a message to state from any source: send, live push, or sync.
 // Ignores messages whose uuid we already have (dedupe across protocols and
 // retries), sorts by seq (the only ordering key), and bumps lastSeq.
 export function addMessage(message) {
-  if (!message || !message.uuid) return;
-  if (state.messages.some((m) => m.uuid === message.uuid)) return;
-  const next = [...state.messages, message].sort((a, b) => a.seq - b.seq);
+  const userId = state.user?.id;
+  const selectedKey = conversationKeyForTarget(state.selectedConversation);
+  if (
+    userId
+    && selectedKey
+    && Number.isSafeInteger(message?.seq)
+    && conversationKeyForMessage(message, userId) === selectedKey
+    && typeof window !== 'undefined'
+  ) {
+    saveReadThrough(window.localStorage, userId, selectedKey, message.seq);
+  }
+
+  const next = upsertMessage(state.messages, message);
+  if (next === state.messages) return;
   const lastSeq = Math.max(state.lastSeq, message.seq || 0);
   setState({ messages: next, lastSeq });
 }

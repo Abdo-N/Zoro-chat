@@ -4,6 +4,7 @@
 import { io } from 'socket.io-client';
 
 export const LAST_SEQ_STORAGE_PREFIX = 'messaging-app-last-seq:';
+export const LAST_DELETION_STORAGE_PREFIX = 'messaging-app-last-deletion:';
 
 function userIdFromToken(token) {
   try {
@@ -36,6 +37,7 @@ export function createSocketTransport({
   let status = 'offline';
   let cursorUserId = null;
   let lastSeq = 0;
+  let lastDeletionId = 0;
   const messages = new Set();
   const groups = new Set();
   const statuses = new Set();
@@ -45,6 +47,12 @@ export function createSocketTransport({
     return cursorUserId === null
       ? null
       : `${LAST_SEQ_STORAGE_PREFIX}${cursorUserId}`;
+  }
+
+  function deletionCursorStorageKey() {
+    return cursorUserId === null
+      ? null
+      : `${LAST_DELETION_STORAGE_PREFIX}${cursorUserId}`;
   }
 
   function readLastSeq() {
@@ -81,8 +89,40 @@ export function createSocketTransport({
     }
   }
 
+  function readLastDeletionId() {
+    const key = deletionCursorStorageKey();
+    if (!key || typeof window === 'undefined') return 0;
+    try {
+      const saved = window.localStorage.getItem(key);
+      if (saved === null) return 0;
+      const value = Number(saved);
+      if (Number.isSafeInteger(value) && value >= 0) return value;
+      window.localStorage.removeItem(key);
+      reportError(new Error('Invalid saved deletion cursor; starting deletion sync from the beginning'));
+    } catch (error) {
+      reportError(new Error(`Could not read the saved deletion cursor: ${error.message}`));
+    }
+    return 0;
+  }
+
+  function rememberDeletion(message) {
+    if (
+      !Number.isSafeInteger(message?.deletion_id)
+      || message.deletion_id <= lastDeletionId
+    ) return;
+    lastDeletionId = message.deletion_id;
+    const key = deletionCursorStorageKey();
+    if (!key || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(key, String(lastDeletionId));
+    } catch (error) {
+      reportError(new Error(`Could not save the message deletion cursor: ${error.message}`));
+    }
+  }
+
   function publishMessage(message) {
     rememberMessage(message);
+    if (message?.deleted) rememberDeletion(message);
     for (const listener of messages) listener(message);
   }
 
@@ -101,6 +141,7 @@ export function createSocketTransport({
     active = false;
     socket = null;
     cursorUserId = null;
+    lastDeletionId = 0;
     if (previousSocket) previousSocket.disconnect();
     setStatus('offline');
   }
@@ -113,6 +154,7 @@ export function createSocketTransport({
     stopConnection();
     cursorUserId = userIdFromToken(nextToken);
     lastSeq = readLastSeq();
+    lastDeletionId = readLastDeletionId();
     active = true;
     setStatus('reconnecting');
 
@@ -131,9 +173,23 @@ export function createSocketTransport({
     connectingSocket.on('connect', () => {
       setStatus('online');
       sync(lastSeq)
-        .then((syncedMessages) => {
+        .then(async (syncedMessages) => {
           if (!active || socket !== connectingSocket) return;
           for (const message of syncedMessages) publishMessage(message);
+          const deletionPage = await syncDeletions(lastDeletionId);
+          if (!active || socket !== connectingSocket) return;
+          for (const message of deletionPage.messages) publishMessage(message);
+          if (deletionPage.nextCursor > lastDeletionId) {
+            lastDeletionId = deletionPage.nextCursor;
+            const key = deletionCursorStorageKey();
+            if (key && typeof window !== 'undefined') {
+              try {
+                window.localStorage.setItem(key, String(lastDeletionId));
+              } catch (error) {
+                reportError(new Error(`Could not save the message deletion cursor: ${error.message}`));
+              }
+            }
+          }
         })
         .catch((error) => {
           reportError(new Error(`Message sync after connect failed: ${error.message}`));
@@ -159,6 +215,26 @@ export function createSocketTransport({
 
     // Incoming live message from the server (message:new).
     connectingSocket.on('message:new', (data) => {
+      if (
+        !active
+        || socket !== connectingSocket
+        || !data?.message
+        || typeof data.message !== 'object'
+      ) return;
+      publishMessage(data.message);
+    });
+
+    connectingSocket.on('message:deleted', (data) => {
+      if (
+        !active
+        || socket !== connectingSocket
+        || !data?.message
+        || typeof data.message !== 'object'
+      ) return;
+      publishMessage(data.message);
+    });
+
+    connectingSocket.on('message:updated', (data) => {
       if (
         !active
         || socket !== connectingSocket
@@ -219,6 +295,7 @@ export function createSocketTransport({
         body: message.body,
         sent_at: message.sent_at,
         attachment: message.attachment ?? null,
+        ...(message.poll ? { poll: message.poll } : {}),
       }, (ack) => {
         if (!ack || !ack.ok) {
           reject(new Error(ack?.error?.message || 'Send failed'));
@@ -252,6 +329,35 @@ export function createSocketTransport({
         }
         for (const message of ack.messages) rememberMessage(message);
         resolve(ack.messages);
+      });
+    });
+  }
+
+  async function syncDeletions(afterId) {
+    if (!Number.isSafeInteger(afterId) || afterId < 0) {
+      throw new RangeError('afterId must be a non-negative integer');
+    }
+    if (!active || !socket) {
+      throw new Error('Socket transport is not connected');
+    }
+
+    const connectedSocket = socket;
+    return new Promise((resolve, reject) => {
+      connectedSocket.emit('sync:deletions', { afterId, limit: 100 }, (ack) => {
+        if (!ack || !ack.ok) {
+          reject(new Error(ack?.error?.message || 'Deletion sync failed'));
+          return;
+        }
+        if (
+          !Array.isArray(ack.messages)
+          || !Number.isSafeInteger(ack.nextCursor)
+          || ack.nextCursor < afterId
+        ) {
+          reject(new Error('Deletion sync response was invalid'));
+          return;
+        }
+        for (const message of ack.messages) rememberDeletion(message);
+        resolve({ messages: ack.messages, nextCursor: ack.nextCursor });
       });
     });
   }

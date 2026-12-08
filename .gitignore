@@ -1,5 +1,6 @@
 node_modules/
 .env
+client/.env.local
 *.db
 *.db-wal
 *.db-shm
