@@ -13,7 +13,7 @@ export function attachSocketIo(httpServer, { requireAuth, metrics } = {}) {
       methods: ['GET', 'POST'],
       credentials: true,
     },
-    maxHttpBufferSize: 1_000_000,
+    maxHttpBufferSize: 8 * 1024 * 1024,
     allowEIO3: true,
   });
 

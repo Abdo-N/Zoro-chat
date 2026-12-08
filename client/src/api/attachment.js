@@ -1,4 +1,4 @@
-export const MAX_IMAGE_BYTES = 700 * 1024;
+export const MAX_IMAGE_BYTES = 5_000_000;
 export const IMAGE_MIME_TYPES = new Set([
   'image/gif',
   'image/jpeg',
@@ -23,7 +23,7 @@ export async function encodeImageFile(file) {
     throw new TypeError('Choose a PNG, JPEG, WebP, or GIF image');
   }
   if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_IMAGE_BYTES) {
-    throw new RangeError('Images must be smaller than 700 KB');
+    throw new RangeError('Images must be 5 MB or smaller');
   }
 
   return {

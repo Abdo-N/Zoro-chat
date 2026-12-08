@@ -14,7 +14,7 @@ export class ServiceError extends Error {
 
 // Hard cap on message body length, matching the contract (1..2000 chars).
 const MAX_BODY_LENGTH = 2000;
-const MAX_ATTACHMENT_BYTES = 700 * 1024;
+const MAX_ATTACHMENT_BYTES = 5_000_000;
 const ALLOWED_ATTACHMENT_TYPES = new Set([
   'image/gif',
   'image/jpeg',
@@ -83,7 +83,7 @@ function validateAttachment(attachment) {
     || data.length > MAX_ATTACHMENT_BYTES
     || data.toString('base64') !== attachment.data
   ) {
-    throw new ServiceError(400, 'attachment must be a valid image no larger than 700 KB');
+    throw new ServiceError(400, 'attachment must be a valid image no larger than 5 MB');
   }
 
   const isPng = data.length >= 8

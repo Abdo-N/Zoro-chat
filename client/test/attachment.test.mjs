@@ -46,5 +46,15 @@ test('encodeImageFile rejects unsupported types and oversized files', async () =
     ...file,
     type: 'image/png',
     size: MAX_IMAGE_BYTES + 1,
-  }), /smaller than 700 KB/);
+  }), /5 MB or smaller/);
+
+  const maxSizeAttachment = await encodeImageFile({
+    type: 'image/png',
+    name: 'large.png',
+    size: MAX_IMAGE_BYTES,
+    async arrayBuffer() {
+      return new Uint8Array(MAX_IMAGE_BYTES).buffer;
+    },
+  });
+  assert.equal(maxSizeAttachment.data.length, Math.ceil(MAX_IMAGE_BYTES / 3) * 4);
 });
