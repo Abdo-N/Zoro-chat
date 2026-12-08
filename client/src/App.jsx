@@ -25,7 +25,7 @@ export default function App() {
 
   return (
     <main className="container">
-      <h1>Messaging App</h1>
+      <h1>ZoroChat</h1>
       {state.user && (
         <div className="navbar">
           <span>{state.user.username}</span>
