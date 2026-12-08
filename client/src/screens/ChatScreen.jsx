@@ -18,6 +18,7 @@ export default function ChatScreen() {
   const [state, setLocalState] = useState(getState());
   const [input, setInput] = useState('');
   const [error, setError] = useState(null);
+  const [composerToolsOpen, setComposerToolsOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [attachment, setAttachment] = useState(null);
   const messagesEnd = useRef(null);
@@ -64,6 +65,7 @@ export default function ChatScreen() {
     try {
       const selectedAttachment = await encodeImageFile(file);
       setAttachment(selectedAttachment);
+      setComposerToolsOpen(false);
     } catch (err) {
       setAttachment(null);
       event.target.value = '';
@@ -86,6 +88,7 @@ export default function ChatScreen() {
     const end = inputElement?.selectionEnd ?? input.length;
     setInput(`${input.slice(0, start)}${emoji}${input.slice(end)}`);
     setEmojiPickerOpen(false);
+    setComposerToolsOpen(false);
     requestAnimationFrame(() => {
       inputElement?.focus();
       inputElement?.setSelectionRange(start + emoji.length, start + emoji.length);
@@ -157,16 +160,44 @@ export default function ChatScreen() {
       </div>
 
       <form onSubmit={handleSend} className="send-form">
-        <div className="emoji-control">
+        <div className="composer-tools">
           <button
-            className="emoji-toggle"
+            className="composer-tools-toggle"
             type="button"
-            aria-label="Add emoji"
-            aria-expanded={emojiPickerOpen}
-            onClick={() => setEmojiPickerOpen((open) => !open)}
+            aria-label="More message options"
+            aria-expanded={composerToolsOpen || emojiPickerOpen}
+            onClick={() => {
+              setEmojiPickerOpen(false);
+              setComposerToolsOpen((open) => !open);
+            }}
           >
-            🙂
+            +
           </button>
+          {composerToolsOpen && (
+            <div className="composer-tools-menu" role="group" aria-label="Message options">
+              <button
+                type="button"
+                className="composer-tool-option"
+                onClick={() => {
+                  setComposerToolsOpen(false);
+                  setEmojiPickerOpen(true);
+                }}
+              >
+                🙂 <span>Emoji</span>
+              </button>
+              <button
+                type="button"
+                className="composer-tool-option"
+                disabled={!state.user || state.status !== 'online'}
+                onClick={() => {
+                  setComposerToolsOpen(false);
+                  fileInputRef.current?.click();
+                }}
+              >
+                📎 <span>Attach</span>
+              </button>
+            </div>
+          )}
           {emojiPickerOpen && (
             <div className="emoji-picker" role="group" aria-label="Choose an emoji">
               {EMOJIS.map((emoji) => (
@@ -182,25 +213,16 @@ export default function ChatScreen() {
               ))}
             </div>
           )}
+          <input
+            ref={fileInputRef}
+            className="file-input-hidden"
+            type="file"
+            accept={[...IMAGE_MIME_TYPES].join(',')}
+            onChange={handleAttachmentChange}
+            tabIndex={-1}
+            aria-label="Choose an image or GIF"
+          />
         </div>
-        <button
-          className="attachment-toggle"
-          type="button"
-          aria-label="Attach an image or GIF"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={!state.user || state.status !== 'online'}
-        >
-          📎
-        </button>
-        <input
-          ref={fileInputRef}
-          className="file-input-hidden"
-          type="file"
-          accept={[...IMAGE_MIME_TYPES].join(',')}
-          onChange={handleAttachmentChange}
-          tabIndex={-1}
-          aria-label="Choose an image or GIF"
-        />
         <input
           ref={inputRef}
           type="text"
