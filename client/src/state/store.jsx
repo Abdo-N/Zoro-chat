@@ -9,6 +9,10 @@ import { createTransportManager } from '../api/transportManager.js';
 import { upsertMessage } from './messageList.js';
 import { add as outboxAdd, remove as outboxRemove, all as outboxAll } from '../api/outbox.js';
 import {
+  readProtocolPreference,
+  saveProtocolPreference,
+} from '../api/protocolPreference.js';
+import {
   clearedThroughFor,
   conversationKeyForMessage,
   conversationKeyForTarget,
@@ -40,6 +44,16 @@ const restTransport = createRestTransport({
   getUserId: () => state.user?.id,
 });
 export const transport = createTransportManager({ socketTransport, restTransport });
+
+function getSavedProtocol() {
+  if (typeof window === 'undefined') return 'socket';
+  try {
+    return readProtocolPreference(window.localStorage);
+  } catch (error) {
+    console.error('Could not read the saved transport protocol:', error);
+    return 'socket';
+  }
+}
 
 export function getState() {
   return state;
@@ -137,10 +151,9 @@ export async function login(username, password) {
   const token = result.token;
   const user = result.user;
 
-  // Store the JWT and user, then open the socket with that token. The server
-  // verifies the JWT and derives sender_id from it — never from the client.
+  // The server verifies the JWT and derives sender_id from it, regardless of transport.
   setState({ user, token, status: 'online' });
-  await transport.connect(token);
+  await connectTransport(token);
 }
 
 export async function logout() {
@@ -168,7 +181,24 @@ export function onGroupCreated(callback) {
   return transport.onGroupCreated(callback);
 }
 
+export async function connectTransport(token) {
+  const protocol = getSavedProtocol() === 'rest' ? 'REST' : 'socket.io';
+  await transport.selectProtocol(protocol);
+  setState({ protocol });
+  return transport.connect(token);
+}
+
 export async function selectTransportProtocol(protocol) {
+  const preference = protocol === 'REST'
+    ? 'rest'
+    : protocol === 'socket.io'
+      ? 'socket'
+      : null;
+  if (!preference) throw new RangeError(`Unsupported transport protocol: ${protocol}`);
+  if (typeof window !== 'undefined') {
+    saveProtocolPreference(preference, window.localStorage);
+  }
+
   const switching = transport.selectProtocol(protocol);
   setState({ protocol: transport.protocol });
   await switching;
@@ -189,10 +219,11 @@ export function clearConversationForCurrentDevice(conversation) {
   });
 }
 
-// Send through the active transport, then optimistically add the stored
-// message to state so the UI shows it immediately (before the ack comes back).
+// Queue before sending so either transport can retry with the same UUID.
 export async function sendMessage(message) {
+  outboxAdd(message);
   const sent = await transport.send(message);
+  outboxRemove(message.uuid);
   addMessage(sent);
   return sent;
 }

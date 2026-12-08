@@ -54,6 +54,8 @@ export function createMessagesRouter({
       typeof usersRepo?.findById !== 'function' ||
       typeof groupsRepo?.isMember !== 'function' ||
       typeof metrics?.restRequest !== 'function' ||
+      typeof metrics?.messageStored !== 'function' ||
+      typeof messageEvents?.notifyMessageCreated !== 'function' ||
       typeof messageEvents?.notifyMessageDeleted !== 'function' ||
       typeof messageEvents?.notifyMessageUpdated !== 'function') {
     throw new TypeError('Message REST route dependencies are incomplete');
@@ -87,6 +89,10 @@ export function createMessagesRouter({
       poll: body.poll ?? null,
     };
     const result = await messageService.sendMessage(req.user.id, payload);
+    if (result.created) {
+      metrics.messageStored('rest');
+      messageEvents.notifyMessageCreated(result.message);
+    }
     res.status(result.created ? 201 : 200).json({ message: result.message });
   });
 

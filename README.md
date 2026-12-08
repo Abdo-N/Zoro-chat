@@ -88,6 +88,7 @@ These rules give us no message loss, no duplication, and instant sync after reco
 
 - `server/src/db/schema.sql` defines users, groups, group memberships, and messages. Message `seq` is the server-assigned global order; `uuid` is unique for retry deduplication; a CHECK constraint requires exactly one direct or group destination.
 - `server/src/db/index.js` enables WAL and foreign-key enforcement before applying the schema. `DB_PATH` can select a database file; the default is `server/data/messaging.db`.
+- `server/src/index.js` composes the configured Express API routes and Socket.IO events, attaches both to the same HTTP server, and starts listening on the configured host and port.
 - `usersRepo` returns public user fields for lookups and listings; only `findByUsername` includes `password_hash` for authentication.
 - `messagesRepo.insertIfNew()` inserts once per UUID and returns the stored row with the sender name. `getAfterForUser()` applies the sender/recipient/group-membership visibility rule in ascending `seq` order. `getHistory()` returns the newest page first and indicates whether older rows remain.
 - Message, recipient, group, and sender indexes support sync and history lookups. `EXPLAIN QUERY PLAN` confirmed direct history uses `idx_msg_sender` and group history uses `idx_msg_group`.
@@ -98,6 +99,8 @@ These rules give us no message loss, no duplication, and instant sync after reco
 - `GET /api/messages?after=N&limit=100` returns only messages visible to the authenticated user, in ascending sequence order, for polling and reconnect catch-up.
 - `GET /api/history?with=<userId>&before=<seq>&limit=50` and `GET /api/history?group=<id>&before=<seq>&limit=50` return a newest-first page and `hasMore`; omit `before` to fetch the latest page. Group history requires membership.
 - `client/src/api/restTransport.js` implements the shared transport methods using bearer-authenticated requests, periodic polling, and retries of the outbox using the original UUID.
+- `client/src/api/history.js` provides a validated, bearer-authenticated history-page request for the chat screen. The selected transport is loaded from and saved to local storage through `client/src/api/protocolPreference.js`.
+- Server tests can be run with `node --test server/test/*.test.js`; client tests use `npm test --prefix client`. The root `npm test` command currently runs client tests only.
 
 ### Protocol and overhead comparison
 

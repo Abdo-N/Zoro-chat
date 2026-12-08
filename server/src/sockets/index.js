@@ -200,6 +200,17 @@ export function createMessageEvents(io) {
   }
 
   return {
+    notifyMessageCreated(message) {
+      if (!message || !Number.isSafeInteger(message.seq)) {
+        throw new TypeError('A valid created message is required');
+      }
+      const rooms = message.group_id
+        ? [`group:${message.group_id}`]
+        : [`user:${message.sender_id}`, `user:${message.recipient_id}`];
+      for (const room of new Set(rooms)) {
+        io.to(room).emit('message:new', { message });
+      }
+    },
     notifyMessageDeleted(message) {
       if (!message || !Number.isSafeInteger(message.seq)) {
         throw new TypeError('A valid deleted message is required');

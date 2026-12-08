@@ -91,8 +91,14 @@ test('REST messaging endpoints preserve the message contract and status codes', 
       restRequest(...args) {
         metricCalls.push(args);
       },
+      messageStored(protocol) {
+        metricCalls.push(['messageStored', protocol]);
+      },
     },
     messageEvents: {
+      notifyMessageCreated(message) {
+        serviceCalls.push({ broadcastCreated: message.seq });
+      },
       notifyMessageDeleted(message) {
         serviceCalls.push({ broadcastDelete: message.seq });
       },
@@ -133,6 +139,8 @@ test('REST messaging endpoints preserve the message contract and status codes', 
   });
   assert.equal(created.status, 201);
   assert.equal((await created.json()).message.sender_id, 1);
+  assert.equal(metricCalls.filter((call) => call[0] === 'messageStored').length, 1);
+  assert.deepEqual(serviceCalls[1], { broadcastCreated: 1 });
 
   const duplicate = await fetch(`${baseUrl}/messages`, {
     method: 'POST',
@@ -140,12 +148,14 @@ test('REST messaging endpoints preserve the message contract and status codes', 
     body: JSON.stringify(payload),
   });
   assert.equal(duplicate.status, 200);
+  assert.equal(metricCalls.filter((call) => call[0] === 'messageStored').length, 1);
+  assert.equal(serviceCalls.filter((call) => call.broadcastCreated === 1).length, 1);
   assert.equal(serviceCalls[0].senderId, 1);
   assert.equal('sender_id' in serviceCalls[0].payload, false);
 
   const sync = await fetch(`${baseUrl}/messages?after=3&limit=500`);
   assert.deepEqual(await sync.json(), { messages: [{ seq: 4, uuid: 'synced' }] });
-  assert.deepEqual(serviceCalls[2], [1, 3, 100]);
+  assert.deepEqual(serviceCalls.find(Array.isArray), [1, 3, 100]);
 
   const history = await fetch(`${baseUrl}/history?with=2&limit=10`);
   assert.deepEqual(await history.json(), {

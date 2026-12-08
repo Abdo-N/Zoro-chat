@@ -11,11 +11,11 @@ import {
   AUTH_STORAGE_KEY,
 } from '../api/http.js';
 import {
+  connectTransport,
   getState,
   logout as logoutFromStore,
   setState,
   subscribe,
-  transport,
 } from './store.jsx';
 
 const AuthContext = createContext(null);
@@ -43,12 +43,9 @@ async function establishSession(session) {
   setState({ user: session.user, token: session.token, status: 'offline' });
 
   try {
-    await transport.connect(session.token);
+    await connectTransport(session.token);
   } catch (error) {
-    console.warn(
-      'Signed in, but the socket is not connected yet; keeping the session while it retries:',
-      error.message,
-    );
+    console.warn('Signed in, but the selected transport is not connected yet:', error.message);
   }
 
   return session.user;
@@ -85,11 +82,8 @@ export function AuthProvider({ children }) {
         if (session && !validSession(session)) clearSavedSession();
         if (validSession(session)) {
           setState({ user: session.user, token: session.token, status: 'offline' });
-          transport.connect(session.token).catch((error) => {
-            console.warn(
-              'Could not connect the restored session yet; keeping it while the socket retries:',
-              error.message,
-            );
+          connectTransport(session.token).catch((error) => {
+            console.warn('Could not connect the restored session yet:', error.message);
           });
         }
       }
