@@ -7,7 +7,8 @@
     "dev": "concurrently --kill-others --names server,client --prefix-colors blue,magenta \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
     "build": "npm run build --prefix client",
     "start": "npm run dev --prefix server",
-    "test": "npm run test --prefix client"
+    "test": "npm run test --prefix client",
+    "demo": "node scripts/demo.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"
