@@ -1,0 +1,2 @@
+measured_at,server,messages,message_request_body_bytes,message_response_body_bytes,average_message_body_bytes,idle_seconds,poll_interval_ms,idle_poll_requests,idle_response_body_bytes,idle_response_body_bytes_per_minute
+2026-12-09T20:22:11.192Z,http://127.0.0.1:3100,20,2991,6242,461.65,60,1000,60,900,900
