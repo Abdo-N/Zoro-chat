@@ -5,7 +5,7 @@
 // so no message is ever shown twice and order is deterministic.
 import { createSocketTransport } from '../api/socketTransport.js';
 import { createRestTransport } from '../api/restTransport.js';
-import { createTransportManager } from '../api/transportManager.js';
+import { createTransport } from '../api/transport.js';
 import { upsertMessage } from './messageList.js';
 import { add as outboxAdd, remove as outboxRemove, all as outboxAll } from '../api/outbox.js';
 import {
@@ -43,7 +43,7 @@ const restTransport = createRestTransport({
   getLastSeq: () => state.lastSeq,
   getUserId: () => state.user?.id,
 });
-export const transport = createTransportManager({ socketTransport, restTransport });
+export const transport = createTransport({ socketTransport, restTransport });
 
 function getSavedProtocol() {
   if (typeof window === 'undefined') return 'socket';
