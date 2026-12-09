@@ -105,7 +105,9 @@ These rules give us no message loss, no duplication, and instant sync after reco
 ### Protocol and overhead comparison
 
 - Socket.IO pushes messages as they arrive; REST polling discovers them on the next poll. Poll interval therefore trades REST request overhead against receive delay. Both paths use the same message shape, UUID deduplication, and server sequence ordering.
-- The REST-overhead measurements (bytes per message and idle bytes per minute) must be collected on the team’s hotspot setup and reported with the performance results; no measurements are claimed here.
+- `loadtest/overhead.js` measures REST request/response JSON-body bytes per message and idle-poll response bytes per minute. Run it from a second device on the team hotspot against the server's LAN URL; headers and TCP/IP overhead are not included. No hotspot measurements are claimed until the team runs it.
+- Run the overhead tool with an existing sender account and a recipient account: `BASE_URL=http://<server-lan-ip>:3000 SENDER_USERNAME=<sender> SENDER_PASSWORD=<password> RECIPIENT_ID=<recipient-id> node loadtest/overhead.js`. Set `MESSAGE_COUNT`, `IDLE_SECONDS`, and `POLL_INTERVAL_MS` to adjust the run. Results append to `loadtest/results/rest-overhead.csv`. Use disposable test accounts on the trusted team hotspot; credentials are sent over HTTP.
+- Test the tool locally with `node --test loadtest/overhead.test.js`.
 
 ## Abdo: Real-time core
 

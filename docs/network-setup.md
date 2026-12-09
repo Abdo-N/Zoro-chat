@@ -25,6 +25,8 @@ This starts the API/Socket.IO server on port `3000` and Vite on port `5173`. Vit
 
 On the laptop, confirm the server reports port `3000` and Vite reports port `5173`. Open the Vite URL locally first. If the startup fails, fix that before testing from phones.
 
+To collect REST-overhead measurements, run `node loadtest/overhead.js` from a second computer connected to the same hotspot. Set `BASE_URL` to the server laptop's LAN address and provide test-account credentials and the recipient ID as environment variables. Running the script on the server laptop itself does not measure traffic across the hotspot.
+
 ## 4. Allow local network access
 
 - If the laptop firewall asks, allow Node.js or inbound TCP traffic on ports `3000` and `5173` for the private/hotspot network only.
