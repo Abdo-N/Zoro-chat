@@ -7,21 +7,20 @@
 
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import express from 'express';
-import { Server } from 'socket.io';
-import { io } from 'socket.io-client';
-import { attachSocketIo } from '../server/src/sockets/index.js';
+import { createRequire } from 'node:module';
+import { attachSocketIo, createMessageEvents } from '../server/src/sockets/index.js';
 import { createAuthRouter } from '../server/src/routes/auth.js';
 import { createMessagesRouter } from '../server/src/routes/messages.js';
 import { db } from '../server/src/db/index.js';
 import { signToken } from '../server/src/auth/index.js';
 import { requireAuth } from '../server/src/auth/index.js';
-import {
-  deleteMessageForUser,
-  sendMessage as svcSend,
-  syncDeletionsForUser,
-  syncForUser,
-} from '../server/src/services/messageService.js';
+import * as messageService from '../server/src/services/messageService.js';
+
+// express/socket.io-client are server dependencies; resolve them through
+// the server package so this script runs from a clean repo-root install.
+const requireFromServer = createRequire(new URL('../server/package.json', import.meta.url));
+const express = requireFromServer('express');
+const { io } = requireFromServer('socket.io-client');
 import {
   socketConnected as mSocketConnected,
   socketDisconnected as mSocketDisconnected,
@@ -37,28 +36,9 @@ const metrics = {
   restRequest: mRestRequest,
   snapshot: mSnapshot,
 };
-import {
-  createUser as uCreateUser,
-  findByUsername as uFindByUsername,
-  findById as uFindById,
-  listAll as uListAll,
-} from '../server/src/db/usersRepo.js';
-import {
-  createGroup as gCreateGroup,
-  addMember as gAddMember,
-  isMember as gIsMember,
-  listForUser as gListForUser,
-  findById as gFindById,
-} from '../server/src/db/groupsRepo.js';
-import {
-  insertIfNew as mInsertIfNew,
-  getAfterForUser as mGetAfterForUser,
-  getHistory as mGetHistory,
-} from '../server/src/db/messagesRepo.js';
-
-const usersRepo = { createUser: uCreateUser, findByUsername: uFindByUsername, findById: uFindById, listAll: uListAll };
-const groupsRepo = { createGroup: gCreateGroup, addMember: gAddMember, isMember: gIsMember, listForUser: gListForUser, findById: gFindById };
-const messagesRepo = { insertIfNew: mInsertIfNew, getAfterForUser: mGetAfterForUser, getHistory: mGetHistory };
+import * as usersRepo from '../server/src/db/usersRepo.js';
+import * as groupsRepo from '../server/src/db/groupsRepo.js';
+import * as messagesRepo from '../server/src/db/messagesRepo.js';
 import { summarize, round, toCsv } from './common.js';
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'latency-secret-do-not-use';
@@ -83,26 +63,24 @@ if (!db.prepare('SELECT 1 FROM users WHERE id = 2').get()) {
 db.prepare('DELETE FROM messages').run();
 
 // Build an express app with auth + messages REST routes (local to this test).
+// Pass the real service/repo modules: the routers validate their full
+// dependency surface, and REST sends must broadcast to socket clients
+// through the same createMessageEvents notifiers as production.
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '8mb' }));
+const httpServer = createServer(app);
+const ioServer = attachSocketIo(httpServer);
+const messageEvents = createMessageEvents(ioServer);
 app.use('/api', createAuthRouter({ usersRepo }));
 app.use('/api', createMessagesRouter({
   requireAuth,
-  messageService: {
-    sendMessage: svcSend,
-    syncForUser,
-    deleteMessageForUser,
-    syncDeletionsForUser,
-  },
+  messageService,
   messagesRepo,
   usersRepo,
   groupsRepo,
   metrics,
-  messageEvents: { notifyMessageDeleted() {} },
+  messageEvents,
 }));
-
-const httpServer = createServer(app);
-attachSocketIo(httpServer);
 
 httpServer.listen(0, '127.0.0.1');
 await once(httpServer, 'listening');

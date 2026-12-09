@@ -7,10 +7,14 @@
 
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import express from 'express';
-import { Server } from 'socket.io';
-import { io } from 'socket.io-client';
+import { createRequire } from 'node:module';
 import { attachSocketIo } from '../server/src/sockets/index.js';
+
+// express/socket.io-client are server dependencies; resolve them through
+// the server package so this script runs from a clean repo-root install.
+const requireFromServer = createRequire(new URL('../server/package.json', import.meta.url));
+const express = requireFromServer('express');
+const { io } = requireFromServer('socket.io-client');
 import { db } from '../server/src/db/index.js';
 import { signToken } from '../server/src/auth/index.js';
 
