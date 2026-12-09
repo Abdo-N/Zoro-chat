@@ -1,5 +1,8 @@
 import express from 'express';
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { requireAuth } from './auth/index.js';
 import * as groupsRepo from './db/groupsRepo.js';
@@ -28,9 +31,20 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok' });
 });
 
-app.get('/', (_req, res) => {
-  res.send('Hello from the server!');
-});
+// Serve the production client build when it exists (npm run build or
+// npm run demo), so phones need only http://<laptop-ip>:3000. Without a
+// build, keep the placeholder root and use the Vite dev server instead.
+const clientDistPath = fileURLToPath(new URL('../../client/dist', import.meta.url));
+const clientIndexPath = path.join(clientDistPath, 'index.html');
+const servingClient = existsSync(clientIndexPath);
+
+if (servingClient) {
+  app.use(express.static(clientDistPath));
+} else {
+  app.get('/', (_req, res) => {
+    res.send('Hello from the server!');
+  });
+}
 
 const httpServer = createServer(app);
 const io = attachSocketIo(httpServer);
@@ -56,6 +70,23 @@ app.use('/api', createGroupsRouter({
   usersRepo,
   groupEvents,
 }));
+
+if (servingClient) {
+  // SPA fallback for client routes only; API/socket/health paths fall through.
+  app.use((req, res, next) => {
+    if (
+      req.method !== 'GET'
+      || req.path.startsWith('/api')
+      || req.path.startsWith('/socket.io')
+      || req.path === '/health'
+    ) {
+      return next();
+    }
+    return res.sendFile(clientIndexPath, (error) => {
+      if (error) next(error);
+    });
+  });
+}
 
 app.use((error, _req, res, _next) => {
   const status = Number.isInteger(error?.status) ? error.status : 500;
