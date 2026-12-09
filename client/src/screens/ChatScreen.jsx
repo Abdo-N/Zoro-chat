@@ -1246,11 +1246,19 @@ export default function ChatScreen({ onEditProfile }) {
             aria-label="Choose an image or GIF"
           />
         </div>
-        <input
+        <textarea
           ref={inputRef}
-          type="text"
+          rows={1}
           value={input}
           onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter sends; Shift+Enter keeps the newline (multi-line bodies
+            // must round-trip exactly, so this cannot be a single-line input).
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              handleSend(e);
+            }
+          }}
           placeholder="Type a message..."
           disabled={!state.user || state.status !== 'online'}
         />

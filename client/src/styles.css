@@ -1664,6 +1664,8 @@ summary:focus-visible {
   font-size: 0.91rem;
   font-weight: 450;
   line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 
 .message-meta {
@@ -2005,7 +2007,8 @@ summary:focus-visible {
   font-size: 1.35rem;
 }
 
-.send-form input[type="text"] {
+.send-form input[type="text"],
+.send-form textarea {
   width: 100%;
   min-width: 0;
   min-height: 2.75rem;
@@ -2019,7 +2022,17 @@ summary:focus-visible {
   font-size: 0.9rem;
 }
 
-.send-form input[type="text"]::placeholder {
+.send-form textarea {
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  resize: none;
+  max-height: 8rem;
+  overflow-y: auto;
+}
+
+.send-form input[type="text"]::placeholder,
+.send-form textarea::placeholder {
   color: var(--muted);
 }
 
@@ -2627,7 +2640,8 @@ summary:focus-visible {
     padding: 0.8rem 0.7rem;
   }
 
-  .send-form input[type="text"] {
+  .send-form input[type="text"],
+  .send-form textarea {
     font-size: 16px;
   }
 }
@@ -2708,7 +2722,8 @@ summary:focus-visible {
     min-height: 2.65rem;
   }
 
-  .send-form input[type="text"] {
+  .send-form input[type="text"],
+  .send-form textarea {
     min-height: 2.65rem;
     padding: 0.55rem 0.65rem;
     font-size: 16px;
